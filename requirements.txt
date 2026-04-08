@@ -1,0 +1,54 @@
+numpy
+sounddevice
+webrtcvad
+websocket-client
+python-dotenv
+openai
+faster-whisper
+azure-cognitiveservices-speech
+openwakeword
+google-api-python-client 
+google-auth 
+google-auth-oauthlib 
+google-auth-httplib2
+mss
+resemblyzer
+librosa
+torch
+torchvision
+torchaudio
+pytest
+spacy
+sentence-transformers
+chromadb
+speechbrain
+discord.py
+discord-ext-voice-recv
+yt-dlp
+
+# Screen awareness (required for screen/game awareness features)
+pywin32
+Pillow
+imagehash
+soundfile
+
+# RVC voice conversion (optional, install when ready for custom voice)
+# fairseq
+# faiss-cpu
+# praat-parselmouth
+# pyworld
+
+# Training pipeline dependencies (install when ready to fine-tune)
+# pip install unsloth peft bitsandbytes datasets trl
+# unsloth
+# peft
+# bitsandbytes
+# datasets
+# trl
+
+# Current versions installed (CUDA 13.0 nightly)
+# --index-url https://download.pytorch.org/whl/nightly/cu130
+
+#torch==2.11.0.dev20260127+cu130
+#torchvision==0.25.0.dev20260127+cu130
+#torchaudio==2.11.0.dev20260127+cu130

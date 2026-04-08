@@ -1,0 +1,32 @@
+# Environment variables / secrets
+.env
+
+# Python virtual environment
+.venv/
+
+# Python cache
+__pycache__/
+*.pyc
+
+# Logs
+logs/
+log_archive/
+
+# Memory / local data (Rin-specific)
+memory_db/
+memory_chroma/
+voice_db/
+
+# Screenshots
+screenshots/
+
+# Training data
+training_data/
+
+# Test cache
+pytest-cache-files-*
+
+# Editor / OS
+.vscode/
+.DS_Store
+Thumbs.db
