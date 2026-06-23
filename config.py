@@ -143,8 +143,12 @@ BARGE_HOLD_FRAMES = max(1, int(round(BARGE_HOLD_SEC / (FRAME_MS / 1000.0))))
 # Conversation manager (Neuro-style)
 # =========================
 CONVERSATION_NUDGE_SILENCE_SEC = float(_env("RIN_CONV_NUDGE_SILENCE_SEC", default="3.0"))
-CONVERSATION_CONTINUE_SILENCE_SEC = float(_env("RIN_CONV_CONTINUE_SILENCE_SEC", default="10.0"))
 CONVERSATION_NUDGE_COOLDOWN_SEC = float(_env("RIN_CONV_NUDGE_COOLDOWN_SEC", default="45.0"))
+# Seconds of mutual silence (both Rin and user idle) after a completed exchange
+# before Rin offers to continue the topic. Passed into decide_interjection() as
+# continue_silence_sec. Default matches the module-level constant in
+# runtime/conversation_manager.py.
+CONVERSATION_CONTINUE_SILENCE_SEC = float(_env("RIN_CONV_CONTINUE_SILENCE_SEC", default="10.0"))
 BACKCHANNEL_CONFIDENCE_THRESHOLD = float(_env("RIN_BACKCHANNEL_CONFIDENCE_THRESHOLD", default="0.5"))
 
 
@@ -181,9 +185,17 @@ OPENAI_STORE = _env("RIN_OPENAI_STORE", default="0").strip().lower() in {"1", "t
 OLLAMA_HOST = _env("RIN_OLLAMA_HOST", "RIN_OLLAMA_URL", default="http://localhost:11434").strip()
 OLLAMA_AUTO_START = _env("RIN_OLLAMA_AUTO_START", default="1").strip().lower() in {"1", "true", "yes"}
 OLLAMA_AUTO_PULL = _env("RIN_OLLAMA_AUTO_PULL", default="0").strip().lower() in {"1", "true", "yes"}
-OLLAMA_WARMUP = _env("RIN_OLLAMA_WARMUP", default="0").strip().lower() in {"1", "true", "yes"}
+OLLAMA_WARMUP = _env("RIN_OLLAMA_WARMUP", default="1").strip().lower() in {"1", "true", "yes"}
+# Run the Ollama warmup during main() startup (before the first wake word)
+# instead of on the first wake-up. Helps hide model-load cost behind STT/TTS
+# init time, but increases cold-boot wait if the model isn't already in RAM.
+OLLAMA_WARMUP_ON_START = _env("RIN_OLLAMA_WARMUP_ON_START", default="1").strip().lower() in {"1", "true", "yes"}
 OLLAMA_IDLE_UNLOAD_SECONDS = int(_env("RIN_OLLAMA_IDLE_UNLOAD_SECONDS", default="0"))
-OLLAMA_KEEP_ALIVE = _env("RIN_OLLAMA_KEEP_ALIVE", default="").strip()
+# Keep the local model resident in VRAM between turns. "30m" is a reasonable
+# session default; use "-1" to keep it resident indefinitely, or "" to fall
+# back to Ollama's 5-minute default. Empty is a bad UX for a voice assistant
+# because the model gets evicted mid-conversation, so we default to 30m.
+OLLAMA_KEEP_ALIVE = _env("RIN_OLLAMA_KEEP_ALIVE", default="30m").strip()
 OLLAMA_NUM_CTX = int(_env("RIN_OLLAMA_NUM_CTX", default="0"))  # 0 = use model default
 OLLAMA_TEMPERATURE = float(_env("RIN_OLLAMA_TEMPERATURE", default="0.85"))
 OLLAMA_REPEAT_PENALTY = float(_env("RIN_OLLAMA_REPEAT_PENALTY", default="1.15"))
@@ -215,8 +227,14 @@ DISCORD_SLEEP_LOG_DIR = _env("RIN_DISCORD_SLEEP_LOG_DIR", default="logs/discord_
 # =========================
 MEMORY_ENABLED = _env("RIN_MEMORY_ENABLED", default="1").strip().lower() in {"1", "true", "yes"}
 MEMORY_DB_DIR = _resolve_path(_env("RIN_MEMORY_DB_DIR", default="memory_db").strip() or "memory_db")
-MEMORY_BACKEND = _env("RIN_MEMORY_BACKEND", default="sqlite").strip().lower()  # "sqlite" or "jsonl"
-MEMORY_SQLITE_PATH = _env("RIN_MEMORY_SQLITE_PATH", default="memory_db/rin_memory.db").strip()
+# Memory backend selector. Only "sqlite" is wired today — the JSONL backend
+# was retired (see ``memory/__init__.py`` REF-6). The setting is kept as a
+# harmless toggle so old `.env` files don't break startup; values other
+# than "sqlite" log a warning and fall back to SQLite.
+MEMORY_BACKEND = _env("RIN_MEMORY_BACKEND", default="sqlite").strip().lower()
+# Resolved relative to the project root (like MEMORY_DB_DIR) so the DB
+# lands in the same place regardless of the process working directory.
+MEMORY_SQLITE_PATH = _resolve_path(_env("RIN_MEMORY_SQLITE_PATH", default="memory_db/rin_memory.db").strip())
 
 # Memory decider model choice:
 # - "same_as_reply" (default): decider uses same brain as reply
@@ -258,6 +276,14 @@ TOOLS_RATE_LIMIT_PER_MIN = int(_env("RIN_TOOLS_RATE_LIMIT_PER_MIN", default="0")
 TOOLS_MIN_VOICE_SCORE = float(_env("RIN_TOOLS_MIN_VOICE_SCORE", default="0.80"))
 TOOLS_CONFIRM_OPEN_URL = _env("RIN_TOOLS_CONFIRM_OPEN_URL", default="1").strip().lower() in {"1", "true", "yes"}
 TOOLS_LLM_FALLBACK = _env("RIN_TOOLS_LLM_FALLBACK", default="1").strip().lower() in {"1", "true", "yes"}
+# Voice-ID hysteresis: after a confident match we keep the user "verified"
+# for this many seconds even if a follow-up frame dips below threshold.
+# Stops tool access (and therefore the spoken reply) from flickering on
+# borderline frames (e.g. brief mic dropouts or background noise).
+# 120s: turns with TTS routinely take 30-60s end to end, so a 20s window
+# expired between consecutive turns and a single weak frame demoted a
+# just-verified user (observed in CLI session audit).
+VOICE_MATCH_STICKY_SECONDS = float(_env("RIN_VOICE_MATCH_STICKY_SECONDS", default="120.0"))
 
 # =========================
 # Memory RAG
@@ -271,6 +297,14 @@ RAG_DEBUG = _env("RIN_RAG_DEBUG", default="0").strip().lower() in {"1", "true", 
 RAG_RECENCY_WEIGHT = float(_env("RIN_RAG_RECENCY_WEIGHT", default="0.15"))
 RAG_RECENCY_DAYS = int(_env("RIN_RAG_RECENCY_DAYS", default="30"))
 RAG_ASYNC_UPSERT = _env("RIN_RAG_ASYNC_UPSERT", default="1").strip().lower() in {"1", "true", "yes"}
+# When RAG is enabled, render_context_block previously merged the semantic
+# hits with up to ``MEMORY_MAX_CONTEXT_ITEMS * 3`` "recently touched" memories.
+# That caused unrelated facts (e.g. ``dog_name``) to leak into the prompt for
+# every turn whenever they had been referenced recently, since recency alone
+# pinned them at the top of the recent list. Default off: when RAG is on we
+# trust the semantic ranker and skip the recent backfill. Set to "1" to
+# restore the legacy behavior if you find Rin missing context.
+RAG_RECENT_FALLBACK = _env("RIN_RAG_RECENT_FALLBACK", default="0").strip().lower() in {"1", "true", "yes"}
 
 # =========================
 # Web search provider
@@ -315,12 +349,24 @@ VOICE_MATCH_THRESHOLD_GUARD = float(_env("RIN_VOICE_MATCH_THRESHOLD_GUARD", defa
 VOICE_MATCH_THRESHOLD_GUARD_ECAPA = float(_env("RIN_VOICE_MATCH_THRESHOLD_GUARD_ECAPA", default="0.60"))
 VOICE_MIN_SECONDS = float(_env("RIN_VOICE_MIN_SECONDS", default="2.0"))
 VOICE_ENROLL_MIN_SECONDS = float(_env("RIN_VOICE_ENROLL_MIN_SECONDS", default="2.5"))
+# Verification (re-identifying an existing user) only needs a single
+# embedding from a single utterance, so it can use a shorter floor than
+# enrollment. Default 1.5s lets phrases like "this is me" or "yes it's
+# Nathan" succeed instead of trapping the user in a retry loop.
+VOICE_VERIFY_MIN_SECONDS = float(_env("RIN_VOICE_VERIFY_MIN_SECONDS", default="1.5"))
+# After this many "please speak a little longer" or mismatch retries during
+# verify_existing, fall through to a graceful exit instead of locking the
+# user out forever. They can re-attempt by saying "hey rin" again.
+VOICE_VERIFY_MAX_RETRIES = int(_env("RIN_VOICE_VERIFY_MAX_RETRIES", default="4"))
 VOICE_ENROLL_PHRASES = int(_env("RIN_VOICE_ENROLL_PHRASES", default="3"))
 VOICE_CALIB_SIGMA = float(_env("RIN_VOICE_CALIB_SIGMA", default="2.0"))
 BARGE_IN_MIN_VOICE_SCORE = float(_env("RIN_BARGE_IN_MIN_VOICE_SCORE", default="0.85"))
 VOICE_EMB_HISTORY = int(_env("RIN_VOICE_EMB_HISTORY", default="5"))
 VOICE_EMB_UPDATE_MIN_SCORE = float(_env("RIN_VOICE_EMB_UPDATE_MIN_SCORE", default="0.85"))
-VOICE_UNKNOWN_CONFIRM_COUNT = int(_env("RIN_VOICE_UNKNOWN_CONFIRM_COUNT", default="2"))
+# 3 consecutive unknowns before the "what's your name?" dialog — at 2 a
+# single borderline frame plus one noisy turn dragged a known user into
+# the enrollment flow mid-conversation.
+VOICE_UNKNOWN_CONFIRM_COUNT = int(_env("RIN_VOICE_UNKNOWN_CONFIRM_COUNT", default="3"))
 VOICE_EMBED_BACKEND = _env("RIN_VOICE_EMBED_BACKEND", default="ecapa").strip().lower()
 VOICE_EMBED_MODEL = _env("RIN_VOICE_EMBED_MODEL", default="speechbrain/spkrec-ecapa-voxceleb").strip()
 VOICE_EMBED_DEVICE = _env("RIN_VOICE_EMBED_DEVICE", default="auto").strip().lower()
@@ -337,6 +383,22 @@ MEMORY_VACUUM_ON_START = _env("RIN_MEMORY_VACUUM_ON_START", default="0").strip()
 VOICE_VACUUM_ON_START = _env("RIN_VOICE_VACUUM_ON_START", default="0").strip().lower() in {"1", "true", "yes"}
 LOG_ARCHIVE_ENABLED = _env("RIN_LOG_ARCHIVE_ENABLED", default="1").strip().lower() in {"1", "true", "yes"}
 LOG_ARCHIVE_DIR = _env("RIN_LOG_ARCHIVE_DIR", default="log_archive").strip() or "log_archive"
+# Auto-delete archived logs older than this many days (0 = keep forever).
+# Default ~6 months: long enough to recover deleted history, short enough to
+# stop log_archive/ from growing without bound.
+LOG_ARCHIVE_RETENTION_DAYS = int(_env("RIN_LOG_ARCHIVE_RETENTION_DAYS", default="180"))
+# Screenshots captured by runtime/screen_awareness.py auto-delete after this
+# many days. Count cap (SCREENSHOT_DIR_MAX_FILES) is a secondary guard for
+# bursty capture sessions.
+SCREENSHOT_RETENTION_DAYS = int(_env("RIN_SCREENSHOT_RETENTION_DAYS", default="7"))
+SCREENSHOT_DIR_MAX_FILES = int(_env("RIN_SCREENSHOT_DIR_MAX_FILES", default="20"))
+# Conversation snapshots in training_data/conversations/ auto-delete after this
+# many days. DPO pairs, feedback, style references, and style_chroma/ are
+# preserved indefinitely (they're explicitly curated training signal, not
+# raw history).
+TRAINING_CONVERSATIONS_RETENTION_DAYS = int(_env("RIN_TRAINING_CONVERSATIONS_RETENTION_DAYS", default="30"))
+# How often the background retention sweep runs after the initial startup pass.
+RETENTION_SWEEP_INTERVAL_HOURS = int(_env("RIN_RETENTION_SWEEP_INTERVAL_HOURS", default="24"))
 
 # TTS (Discord) file retention
 DISCORD_TTS_KEEP_FILES = _env("RIN_DISCORD_TTS_KEEP_FILES", default="0").strip().lower() in {"1", "true", "yes"}
@@ -350,6 +412,14 @@ AGC_ADAPT_RATE = float(_env("RIN_AGC_ADAPT_RATE", default="0.15"))
 VAD_ADAPTIVE_ENABLED = _env("RIN_VAD_ADAPTIVE_ENABLED", default="1").strip().lower() in {"1", "true", "yes"}
 VAD_BG_WINDOW = int(_env("RIN_VAD_BG_WINDOW", default="50"))
 VAD_BG_MULTIPLIER = float(_env("RIN_VAD_BG_MULTIPLIER", default="1.5"))
+# Hard ceiling on the adaptive background RMS estimate. Without this cap the
+# adaptive VAD treated TTS speaker bleed-through as legitimate background
+# (raising bg_rms to 700+ in one observed session), which in turn pushed
+# start_thresh past 1000 — at that point the user has to *shout* to be
+# heard. The cap lets the adaptive logic still grow into a noisier room
+# but refuses to let one noisy listening window run away. Set to 0 to
+# disable the cap.
+VAD_BG_RMS_MAX = int(_env("RIN_VAD_BG_RMS_MAX", default="250"))
 
 
 # =========================
@@ -358,6 +428,14 @@ VAD_BG_MULTIPLIER = float(_env("RIN_VAD_BG_MULTIPLIER", default="1.5"))
 IDENTITY_MAP_PATH = _resolve_path(_env("RIN_IDENTITY_MAP_PATH", default="identity_map.json").strip() or "identity_map.json")
 SESSION_SUMMARY_MAX_CHARS = int(_env("RIN_SESSION_SUMMARY_MAX_CHARS", default="2000"))
 IDENTITY_PROTECTED_IDS = _env_list("RIN_IDENTITY_PROTECTED_IDS", default="nathan")
+# Canonical ID of Rin's owner/creator. Defaults to the first protected
+# identity. Drives the creator-awareness line in the prompt (Rin knows who
+# her admin is and prioritizes their say) and owner-only daily briefings
+# on Discord.
+OWNER_CANONICAL_ID = (
+    _env("RIN_OWNER_CANONICAL_ID", default="").strip().lower()
+    or (str(IDENTITY_PROTECTED_IDS[0]).strip().lower() if IDENTITY_PROTECTED_IDS else "")
+)
 DISCORD_BOT_TOKEN = _env("RIN_DISCORD_BOT_TOKEN", default="").strip()
 DISCORD_COMMAND_PREFIX = _env("RIN_DISCORD_COMMAND_PREFIX", default="!").strip() or "!"
 DISCORD_ALLOWED_CHANNELS = _env_list("RIN_DISCORD_ALLOWED_CHANNELS", default="")
@@ -366,7 +444,6 @@ DISCORD_ADMIN_USER_IDS = _env_list("RIN_DISCORD_ADMIN_USER_IDS", default="")
 DISCORD_USE_VOICE_ID = _env("RIN_DISCORD_USE_VOICE_ID", default="1").strip().lower() in {"1", "true", "yes"}
 DISCORD_SINGLE_TURN_MODE = _env("RIN_DISCORD_SINGLE_TURN_MODE", default="0").strip().lower() in {"1", "true", "yes"}
 DISCORD_VOICE_SAMPLE_RATE = int(_env("RIN_DISCORD_VOICE_SAMPLE_RATE", default="48000"))
-DISCORD_VOICE_FRAME_MS = int(_env("RIN_DISCORD_VOICE_FRAME_MS", default="20"))
 DISCORD_VOICE_MIN_SECONDS = float(_env("RIN_DISCORD_VOICE_MIN_SECONDS", default="0.7"))
 DISCORD_VOICE_RMS_THRESHOLD = float(_env("RIN_DISCORD_VOICE_RMS_THRESHOLD", default="80"))
 # Discord barge-in during TTS: stop Rin when user speaks above threshold for this long
@@ -415,15 +492,40 @@ DISCORD_GROUP_BUSY_WINDOW = float(_env("RIN_DISCORD_GROUP_BUSY_WINDOW", default=
 # Speech effects (filler words, self-interruptions)
 ENABLE_SPEECH_EFFECTS = _env("RIN_ENABLE_SPEECH_EFFECTS", default="1").strip().lower() in {"1", "true", "yes"}
 
+# Minimum number of characters the first emitted "sentence" must reach before
+# it is dispatched to the TTS pipeline. Stops pathological cases where the LLM
+# emits a single-token fragment like "Yes." or "1." and immediately triggers
+# a TTS round-trip with an unusable chunk. 0 disables the threshold (current
+# behavior). Typical values: 8-20.
+TTS_FIRST_SENTENCE_MIN_CHARS = int(_env("RIN_TTS_FIRST_SENTENCE_MIN_CHARS", default="0"))
+
+# =========================
+# Robot / embodiment scaffold
+# =========================
+# When ROBOT_ENABLED is false (the default), the `robot/` package is still
+# importable but its actuator tools are NOT registered into the tool
+# registry and the system prompt does NOT advertise them. Turn this on only
+# once the transport + safety monitor are wired to real hardware (or a
+# simulator you trust).
+ROBOT_ENABLED = _env("RIN_ROBOT_ENABLED", default="0").strip().lower() in {"1", "true", "yes"}
+# Battery percentage below which the safety monitor refuses arm / move.
+ROBOT_MIN_BATTERY_PCT = float(_env("RIN_ROBOT_MIN_BATTERY_PCT", default="20"))
+# Hard ceiling on z-axis target (meters). Commands above this are rejected.
+ROBOT_MAX_ALTITUDE_M = float(_env("RIN_ROBOT_MAX_ALTITUDE_M", default="30"))
+
 # =========================
 # Training / Learning pipeline
 # =========================
 TRAINING_DATA_ENABLED = _env("RIN_TRAINING_DATA_ENABLED", default="1").strip().lower() in {"1", "true", "yes"}
-TRAINING_DATA_DIR = _env("RIN_TRAINING_DATA_DIR", default="training_data").strip() or "training_data"
-TRAINING_FEEDBACK_ENABLED = _env("RIN_TRAINING_FEEDBACK_ENABLED", default="1").strip().lower() in {"1", "true", "yes"}
+# Note: TRAINING_DATA_DIR is owned by training/data_collector.py (it reads the same
+# RIN_TRAINING_DATA_DIR env var); all other training modules import from there.
 TRAINING_FEW_SHOT_ENABLED = _env("RIN_TRAINING_FEW_SHOT_ENABLED", default="0").strip().lower() in {"1", "true", "yes"}
 TRAINING_FEW_SHOT_COUNT = int(_env("RIN_TRAINING_FEW_SHOT_COUNT", default="3"))
 TRAINING_PROMPT_AB_ENABLED = _env("RIN_TRAINING_PROMPT_AB_ENABLED", default="0").strip().lower() in {"1", "true", "yes"}
+# Global kill-switch for user feedback collection (!good / !bad / !regen, reaction
+# listeners, DPO pair writes). When 0, FeedbackManager.record_turn and save_dpo_pair
+# become no-ops so no feedback is persisted. Default on.
+TRAINING_FEEDBACK_ENABLED = _env("RIN_TRAINING_FEEDBACK_ENABLED", default="1").strip().lower() in {"1", "true", "yes"}
 
 # =========================
 # Screen Awareness
@@ -433,13 +535,33 @@ SCREEN_CAPTURE_INTERVAL_SEC = float(_env("RIN_SCREEN_CAPTURE_INTERVAL_SEC", defa
 SCREEN_VISION_MODEL = _env("RIN_SCREEN_VISION_MODEL", default="").strip() or LOCAL_VISION_MODEL
 SCREEN_CHANGE_THRESHOLD = int(_env("RIN_SCREEN_CHANGE_THRESHOLD", default="12"))
 SCREEN_AWARENESS_IN_DISCORD = _env("RIN_SCREEN_AWARENESS_IN_DISCORD", default="0").strip().lower() in {"1", "true", "yes"}
-# Backend for screen awareness vision: "local" (Ollama) or "openai" (fast, no GPU impact)
-SCREEN_VISION_BACKEND = _env("RIN_SCREEN_VISION_BACKEND", default="").strip().lower() or VISION_BACKEND
+# Backend for screen awareness vision: "local" (Ollama) or "openai" (fast,
+# no GPU impact). Defaults to "openai" so the chat model isn't fighting the
+# vision model for VRAM during passive screen polling -- the most common
+# cause of mid-conversation latency spikes and "[SCREEN] local vision error:
+# timed out" messages. If OPENAI_API_KEY is unset the runtime falls back to
+# whatever VISION_BACKEND resolves to. Set RIN_SCREEN_VISION_BACKEND=local
+# to force local screen analysis (and accept the GPU contention).
+_screen_vision_backend_raw = _env("RIN_SCREEN_VISION_BACKEND", default="").strip().lower()
+if _screen_vision_backend_raw:
+    SCREEN_VISION_BACKEND = _screen_vision_backend_raw
+elif os.environ.get("OPENAI_API_KEY"):
+    SCREEN_VISION_BACKEND = "openai"
+else:
+    SCREEN_VISION_BACKEND = VISION_BACKEND
 
 # Game mode: higher capture frequency + forced cloud vision for gaming sessions
 SCREEN_GAME_MODE = _env("RIN_SCREEN_GAME_MODE", default="0").strip().lower() in {"1", "true", "yes"}
 SCREEN_GAME_CAPTURE_SEC = float(_env("RIN_SCREEN_GAME_CAPTURE_SEC", default="5.0"))
 SCREEN_GAME_VISION_BACKEND = _env("RIN_SCREEN_GAME_VISION_BACKEND", default="openai").strip().lower() or "openai"
+
+# Hard floor on game-mode capture interval (audit §5). Game mode captures
+# screenshots and sends them to the cloud vision API every
+# ``SCREEN_GAME_CAPTURE_SEC`` seconds; if accidentally left running for hours
+# this can rack up a large bill. The floor is enforced at the call site so
+# misconfigurations (e.g. RIN_SCREEN_GAME_CAPTURE_SEC=0) can't degenerate
+# into a tight loop. Override with RIN_SCREEN_GAME_CAPTURE_MIN_SEC.
+SCREEN_GAME_CAPTURE_MIN_SEC = float(_env("RIN_SCREEN_GAME_CAPTURE_MIN_SEC", default="2.0"))
 
 # Cloud vision model name (used when backend is "openai", e.g. during game mode)
 SCREEN_VISION_MODEL_CLOUD = _env("RIN_SCREEN_VISION_MODEL_CLOUD", default="").strip() or VISION_MODEL

@@ -1,53 +1,95 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Optional
+from typing import Any, Optional
 import os
 
 import numpy as np
 
-try:
-    from resemblyzer import VoiceEncoder, preprocess_wav
-except Exception:
-    VoiceEncoder = None  # type: ignore
-    preprocess_wav = None  # type: ignore
+# NOTE: Heavy ML deps (torch, torchaudio, speechbrain, resemblyzer) are
+# imported lazily — see audit BUG-3. Eagerly importing them at module
+# load time costs ~1-3s of startup and pulls ~hundreds of MB into RAM
+# even when VOICE_ID_ENABLED=0. Callers that disable voice ID should
+# never trigger these imports now.
 
 _TORCH_IMPORT_ERROR: Optional[str] = None
-try:
-    import torch
-except Exception as e:
-    _TORCH_IMPORT_ERROR = str(e)
-    torch = None  # type: ignore
-
 _SPEECHBRAIN_IMPORT_ERROR: Optional[str] = None
-try:
-    import huggingface_hub as _hf
-    if not getattr(_hf.hf_hub_download, "__name__", "").startswith("_hf_hub_download_wrapped"):
-        _orig_hf_hub_download = _hf.hf_hub_download
-        def _hf_hub_download_wrapped(*args, use_auth_token=None, **kwargs):
-            if "token" not in kwargs:
-                token = (
-                    os.environ.get("HF_TOKEN")
-                    or os.environ.get("HUGGINGFACE_TOKEN")
-                )
-                if token:
-                    kwargs["token"] = token
-            return _orig_hf_hub_download(*args, **kwargs)
-        _hf_hub_download_wrapped.__name__ = "_hf_hub_download_wrapped"
-        _hf.hf_hub_download = _hf_hub_download_wrapped  # type: ignore[assignment]
-    import torchaudio
-    if not hasattr(torchaudio, "list_audio_backends"):
-        list_fn = None
-        if hasattr(torchaudio, "backend"):
-            list_fn = getattr(torchaudio.backend, "list_audio_backends", None)
-        if callable(list_fn):
-            torchaudio.list_audio_backends = list_fn  # type: ignore[attr-defined]
-        else:
-            torchaudio.list_audio_backends = lambda: []  # type: ignore[attr-defined]
-    from speechbrain.inference import EncoderClassifier
-except Exception as e:
-    _SPEECHBRAIN_IMPORT_ERROR = str(e)
-    EncoderClassifier = None  # type: ignore
+_RESEMBLYZER_IMPORT_ERROR: Optional[str] = None
+
+torch: Any = None
+EncoderClassifier: Any = None
+VoiceEncoder: Any = None
+preprocess_wav: Any = None
+
+_loaded_torch = False
+_loaded_speechbrain = False
+_loaded_resemblyzer = False
+
+
+def _ensure_torch_loaded() -> None:
+    global torch, _TORCH_IMPORT_ERROR, _loaded_torch
+    if _loaded_torch:
+        return
+    _loaded_torch = True
+    try:
+        import torch as _torch  # type: ignore
+        torch = _torch
+    except Exception as e:
+        _TORCH_IMPORT_ERROR = str(e)
+        torch = None
+
+
+def _ensure_speechbrain_loaded() -> None:
+    global EncoderClassifier, _SPEECHBRAIN_IMPORT_ERROR, _loaded_speechbrain
+    if _loaded_speechbrain:
+        return
+    _loaded_speechbrain = True
+    try:
+        import huggingface_hub as _hf
+        if not getattr(_hf.hf_hub_download, "__name__", "").startswith("_hf_hub_download_wrapped"):
+            _orig_hf_hub_download = _hf.hf_hub_download
+
+            def _hf_hub_download_wrapped(*args, use_auth_token=None, **kwargs):
+                if "token" not in kwargs:
+                    token = (
+                        os.environ.get("HF_TOKEN")
+                        or os.environ.get("HUGGINGFACE_TOKEN")
+                    )
+                    if token:
+                        kwargs["token"] = token
+                return _orig_hf_hub_download(*args, **kwargs)
+
+            _hf_hub_download_wrapped.__name__ = "_hf_hub_download_wrapped"
+            _hf.hf_hub_download = _hf_hub_download_wrapped  # type: ignore[assignment]
+        import torchaudio  # type: ignore
+        if not hasattr(torchaudio, "list_audio_backends"):
+            list_fn = None
+            if hasattr(torchaudio, "backend"):
+                list_fn = getattr(torchaudio.backend, "list_audio_backends", None)
+            if callable(list_fn):
+                torchaudio.list_audio_backends = list_fn  # type: ignore[attr-defined]
+            else:
+                torchaudio.list_audio_backends = lambda: []  # type: ignore[attr-defined]
+        from speechbrain.inference import EncoderClassifier as _EC  # type: ignore
+        EncoderClassifier = _EC
+    except Exception as e:
+        _SPEECHBRAIN_IMPORT_ERROR = str(e)
+        EncoderClassifier = None
+
+
+def _ensure_resemblyzer_loaded() -> None:
+    global VoiceEncoder, preprocess_wav, _RESEMBLYZER_IMPORT_ERROR, _loaded_resemblyzer
+    if _loaded_resemblyzer:
+        return
+    _loaded_resemblyzer = True
+    try:
+        from resemblyzer import VoiceEncoder as _VE, preprocess_wav as _pw  # type: ignore
+        VoiceEncoder = _VE
+        preprocess_wav = _pw
+    except Exception as e:
+        _RESEMBLYZER_IMPORT_ERROR = str(e)
+        VoiceEncoder = None
+        preprocess_wav = None
 
 
 @dataclass
@@ -64,6 +106,8 @@ class VoiceRecognizer:
         self._load_error = None
         if self._backend == "ecapa":
             try:
+                _ensure_torch_loaded()
+                _ensure_speechbrain_loaded()
                 if EncoderClassifier is None or torch is None:
                     detail = _SPEECHBRAIN_IMPORT_ERROR or _TORCH_IMPORT_ERROR or "unknown"
                     raise RuntimeError(f"ecapa_deps_missing:{detail}")
@@ -83,8 +127,8 @@ class VoiceRecognizer:
                     msg = msg[:120]
                 detail = f":{msg}" if msg else ""
                 self._load_error = f"ecapa_load_failed:{type(e).__name__}{detail}"
-                # Fallback to resemblyzer if ECAPA isn't available
                 self._encoder = None
+        _ensure_resemblyzer_loaded()
         if VoiceEncoder is None:
             self._encoder = None
             if self._load_error is None:

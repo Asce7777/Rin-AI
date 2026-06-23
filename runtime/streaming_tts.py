@@ -175,26 +175,38 @@ class StreamingSentenceCallback:
                 spoken: str = item
                 sentence_idx += 1
 
-                # Reaction sound before the first sentence
-                if sentence_idx == 1 and not self._reaction_played and self._config.enable_reactions:
+                # CLI parity: try a reaction sound *concurrently* with the
+                # first sentence's TTS synth (audit cli_parity_features +
+                # §4 audio/reactions wiring). The reaction plays during
+                # the gap that already exists while Azure synthesizes the
+                # first sentence, so it's effectively zero-latency vs the
+                # old "block on first reaction then start synth" behavior.
+                # ``enable_reactions=False`` disables the hook entirely.
+                if (
+                    self._config.enable_reactions
+                    and not self._reaction_played
+                    and sentence_idx == 1
+                ):
                     self._reaction_played = True
                     try:
-                        from audio.reactions import get_reaction_sound
                         from runtime.conversation_manager import EmotionalTone
-                        tone_map = {
-                            "EXCITED": EmotionalTone.EXCITED,
-                            "PLAYFUL": EmotionalTone.PLAYFUL,
-                            "SAD": EmotionalTone.SAD,
-                            "CURIOUS": EmotionalTone.CURIOUS,
-                            "FRUSTRATED": EmotionalTone.FRUSTRATED,
-                        }
-                        tone = tone_map.get(self._config.tone_name)
-                        if tone:
-                            reaction_path = get_reaction_sound(tone)
-                            if reaction_path:
-                                self._audio_queue.put(reaction_path)
+                        from audio.reactions import get_reaction_sound
+                        tone = EmotionalTone[self._config.tone_name]
+                        reaction_wav = get_reaction_sound(tone)
+                        if reaction_wav and not self._cancel():
+                            self._audio_queue.put(reaction_wav)
                     except Exception:
                         pass
+
+                # Strip emojis before synthesis — Azure TTS reads them
+                # literally ("face with tears of joy") otherwise.
+                try:
+                    from runtime.speech_effects import strip_emojis
+                    spoken = strip_emojis(spoken)
+                except Exception:
+                    pass
+                if not spoken.strip():
+                    continue
 
                 # Apply speech effects
                 if self._config.enable_speech_effects:
@@ -271,3 +283,47 @@ def split_into_sentences(text: str) -> List[str]:
         if restored:
             sentences.append(restored)
     return sentences
+
+
+def split_into_sentence_chunks(
+    text: str,
+    *,
+    short_keep_min_chars: int = 80,
+    group_max_chars: int = 120,
+) -> List[str]:
+    """Split *text* into sentence-sized chunks for streaming TTS.
+
+    Unlike `split_into_sentences`, this variant groups very short sentences
+    so we don't issue a full Azure TTS round-trip for every 2-word fragment.
+    It is the abbreviation-aware replacement for the copy-pasted helper
+    that lived in `discord_bot.py`.
+
+    - If *text* is shorter than *short_keep_min_chars*, the whole text is
+      returned as a single chunk.
+    - Sentences are concatenated (separated by a single space) until the
+      running chunk would exceed *group_max_chars*; then the next sentence
+      starts a new chunk.
+    """
+    if not text or not text.strip():
+        return []
+    stripped = text.strip()
+    if len(stripped) <= short_keep_min_chars:
+        return [stripped]
+
+    sentences = split_into_sentences(stripped)
+    if len(sentences) <= 1:
+        return [stripped]
+
+    chunks: List[str] = []
+    current = ""
+    for s in sentences:
+        if not s:
+            continue
+        if current and len(current) + len(s) + 1 > group_max_chars:
+            chunks.append(current.strip())
+            current = s
+        else:
+            current = (current + " " + s).strip() if current else s
+    if current.strip():
+        chunks.append(current.strip())
+    return chunks if chunks else [stripped]

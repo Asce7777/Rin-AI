@@ -18,13 +18,10 @@ from runtime.text_utils import (
 )
 
 
-def memory_trigger_should_run(user_text: str) -> bool:
-    s = (user_text or "").lower()
-    triggers = [
-        "remember", "my name is", "call me", "i prefer", "i like", "i don't like",
-        "from now on", "always", "never", "timezone", "my birthday",
-    ]
-    return any(t in s for t in triggers)
+# Audit REF-4: ``memory_trigger_should_run`` previously had two
+# implementations. The canonical one lives in ``nlu.parser``; we re-export
+# it here to keep the public API of this module stable.
+from nlu.parser import memory_trigger_should_run  # noqa: F401
 
 
 def filter_visible_memories(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -263,8 +260,15 @@ def format_system_status(
         rag_dirty = "yes"
     elif "dirty=False" in detail:
         rag_dirty = "no"
-    mem_count = len(mem_store._index.get(state.user_id, {}))
-    voice_count = len(voice_store._profiles) if voice_store else 0
+    # Memory count: SQLite store exposes query_recent; fall back to legacy _index attr.
+    try:
+        mem_count = len(mem_store.query_recent(state.user_id, max_items=1_000_000))
+    except Exception:
+        try:
+            mem_count = len(getattr(mem_store, "_index", {}).get(state.user_id, {}))
+        except Exception:
+            mem_count = 0
+    voice_count = voice_store.count() if voice_store else 0
     lines = [
         f"STT: {state.stt_mode}",
         f"Brain: {state.chat_mode}",

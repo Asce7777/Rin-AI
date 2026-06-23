@@ -29,6 +29,27 @@ def add_turn_to_history(user_id: str, user_text: str, assistant_text: str, *, ma
             del history[:-max_lines]
 
 
+def get_recent_turns(user_id: str, max_pairs: int = 8) -> List[Tuple[str, str]]:
+    """Return recent (user_text, assistant_text) pairs, most recent last.
+
+    Used by the anti-repetition guard in ``process_text_turn`` to detect
+    "same question asked again" and steer the model away from re-serving
+    its previous answer verbatim.
+    """
+    key = _user_key(user_id)
+    pairs: List[Tuple[str, str]] = []
+    with _session_history_lock:
+        history = _session_history.get(key, [])
+        pending_user: str = ""
+        for role, txt in history:
+            if role == "USER":
+                pending_user = txt
+            elif role == "ASSISTANT" and pending_user:
+                pairs.append((pending_user, txt))
+                pending_user = ""
+    return pairs[-max_pairs:] if max_pairs > 0 else pairs
+
+
 def render_history_block(user_id: str, max_lines: int = 48) -> str:
     key = _user_key(user_id)
     with _session_history_lock:

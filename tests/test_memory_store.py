@@ -1,9 +1,13 @@
+from memory import MemoryStore
 from memory.schemas import MemoryItem
-from memory.store import MemoryStore
+
+
+def _make_store(tmp_path):
+    return MemoryStore(str(tmp_path / "rin_memory.db"))
 
 
 def test_memory_store_upsert_and_peek(tmp_path):
-    store = MemoryStore(str(tmp_path))
+    store = _make_store(tmp_path)
     item = MemoryItem.new(
         user_id="u1",
         mtype="fact",
@@ -21,7 +25,7 @@ def test_memory_store_upsert_and_peek(tmp_path):
 
 
 def test_memory_store_vacuum_all(tmp_path):
-    store = MemoryStore(str(tmp_path))
+    store = _make_store(tmp_path)
     item = MemoryItem.new(
         user_id="u2",
         mtype="note",

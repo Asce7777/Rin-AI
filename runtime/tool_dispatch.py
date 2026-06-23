@@ -103,7 +103,8 @@ def infer_tool_action_with_llm(text: str, call_local) -> Optional[Dict[str, Any]
     meta: Dict[str, Any] = {}
     try:
         raw = call_local(text, system_prompt, meta)
-    except Exception:
+    except Exception as e:
+        print(f"[TOOLS] LLM tool router failed: {e}")
         return None
     obj = safe_json_loads(raw or "")
     if not obj:
@@ -273,7 +274,8 @@ def parse_natural_tool_request(text: str) -> Optional[Dict[str, Any]]:
             return None
         return {"name": "write_file", "args": {"path": filename, "content": content or ""}, "needs_confirm": True, "confirm_prompt": f"Write to {filename}", "raw": s}
 
-    # Append file
+    # Append file -> write_file with append=true (there is no standalone append_file tool;
+    # write_file supports an `append` flag, so route natural-language "append" there.)
     m = re.match(
         r"^(?:hey\s+rin\s+)?(?:please\s+)?(?:append)\s+(?:to\s+)?file\s+(.+?)(?:\s+with\s+content[:\s]+(.+))?$",
         s, re.IGNORECASE,
@@ -283,7 +285,7 @@ def parse_natural_tool_request(text: str) -> Optional[Dict[str, Any]]:
         content = clean_content_text(m.group(2) or "")
         if not filename:
             return None
-        return {"name": "append_file", "args": {"path": filename, "content": content or ""}, "needs_confirm": True, "confirm_prompt": f"Append to {filename}", "raw": s}
+        return {"name": "write_file", "args": {"path": filename, "content": content or "", "append": True}, "needs_confirm": True, "confirm_prompt": f"Append to {filename}", "raw": s}
 
     # Delete file
     m = re.match(
@@ -327,7 +329,7 @@ def parse_natural_tool_request(text: str) -> Optional[Dict[str, Any]]:
 
 
 def format_tool_preview(name: str, args: Dict[str, Any]) -> str:
-    if name in {"write_file", "append_file"}:
+    if name == "write_file":
         path = str(args.get("path", ""))
         content = str(args.get("content", ""))[:80]
         return f"{name} {path} with content: {content}"
@@ -345,7 +347,7 @@ def format_tool_preview(name: str, args: Dict[str, Any]) -> str:
 
 
 def tool_restricted_message(voice_store) -> str:
-    if VOICE_ID_ENABLED and voice_store is not None and not voice_store._profiles:
+    if VOICE_ID_ENABLED and voice_store is not None and not voice_store.has_any():
         return "Tool access is restricted until your voice is enrolled. Say 'enroll my voice' first."
     if VOICE_ID_ENABLED:
         return "Tool access is restricted because I couldn't verify your voice. Please speak a bit longer and try again."

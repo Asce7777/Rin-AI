@@ -13,10 +13,12 @@ if TYPE_CHECKING:
     from contracts import RuntimeState
 
 
+_WS_NORMALIZE_RE = re.compile(r"\s+")
+
+
 def normalize_text(t: str) -> str:
     s = (t or "").strip()
-    s = re.sub(r"\s+", " ", s)
-    return s
+    return _WS_NORMALIZE_RE.sub(" ", s)
 
 
 def stt_mode_label(mode: str) -> str:

@@ -4,7 +4,7 @@ from typing import Literal, Dict, Any, Optional
 import time
 import uuid
 
-MemoryType = Literal["profile", "preference", "fact", "commitment", "action_log", "note", "episodic_summary"]
+MemoryType = Literal["profile", "preference", "fact", "commitment", "action_log", "note", "episodic_summary", "moment"]
 
 @dataclass
 class MemoryItem:

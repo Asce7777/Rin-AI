@@ -2,7 +2,7 @@ from __future__ import annotations
 from typing import Dict, Any, List
 import re
 
-from .store import MemoryStore
+from .db import MemoryStoreSQLite as MemoryStore
 from .schemas import MemoryItem
 from .utils import safe_json_loads, clamp, normalize_key, normalize_value
 

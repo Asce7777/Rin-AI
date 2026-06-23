@@ -1,3 +1,11 @@
+"""RAG embedding layer for the SQLite memory store.
+
+Heavy dependencies (``sentence_transformers``, ``chromadb``) are imported
+lazily inside ``MemoryEmbedder.__init__`` rather than at module load. That
+saves ~15–20s of cold-start time for callers that only need the SQLite
+store (e.g. when ``RIN_RAG_ENABLED=0``). ``build_embedding_text`` below is a
+pure helper with no heavy deps and is always safe to call.
+"""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -7,16 +15,6 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import numpy as np
-
-try:
-    from sentence_transformers import SentenceTransformer
-except Exception:
-    SentenceTransformer = None  # type: ignore
-
-try:
-    import chromadb
-except Exception:
-    chromadb = None  # type: ignore
 
 
 @dataclass
@@ -28,10 +26,15 @@ class MemoryEmbeddingResult:
 
 class MemoryEmbedder:
     def __init__(self, *, model_name: str, chroma_dir: str) -> None:
-        if SentenceTransformer is None:
-            raise RuntimeError("sentence-transformers not installed")
-        if chromadb is None:
-            raise RuntimeError("chromadb not installed")
+        try:
+            from sentence_transformers import SentenceTransformer
+        except Exception as e:
+            raise RuntimeError("sentence-transformers not installed") from e
+        try:
+            import chromadb
+        except Exception as e:
+            raise RuntimeError("chromadb not installed") from e
+
         self._model = SentenceTransformer(model_name)
         self._client = chromadb.PersistentClient(path=str(Path(chroma_dir)))
         self._collection = self._client.get_or_create_collection(
@@ -61,6 +64,32 @@ class MemoryEmbedder:
             embeddings=[emb],
             metadatas=[metadata],
             documents=[text],
+        )
+
+    def upsert_many(
+        self,
+        *,
+        memory_ids: List[str],
+        texts: List[str],
+        metadatas: List[Dict[str, Any]],
+    ) -> None:
+        """Batched variant of ``upsert`` — far cheaper for full RAG rebuilds.
+
+        sentence-transformers can encode N strings at a time roughly an
+        order of magnitude faster than N x ``encode([str])`` because of
+        tokenizer + model batching. ``rebuild_rag_index`` calls this in
+        fixed-size chunks (audit LAT-9).
+        """
+        if not memory_ids:
+            return
+        if not (len(memory_ids) == len(texts) == len(metadatas)):
+            raise ValueError("upsert_many: list lengths must match")
+        embs = self.embed_texts(texts)
+        self._collection.upsert(
+            ids=memory_ids,
+            embeddings=embs,
+            metadatas=metadatas,
+            documents=texts,
         )
 
     def delete(self, *, memory_id: str) -> None:

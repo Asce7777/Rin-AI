@@ -94,6 +94,11 @@ class RuntimeState:
     recognized_voice_score: Optional[float] = None
     recognized_voice_threshold: Optional[float] = None
     unknown_voice_count: int = 0
+    # Last successful voice match — used for hysteresis so a single
+    # borderline frame doesn't drop tool access (and contradict the
+    # spoken reply) for a user we've reliably identified seconds ago.
+    last_voice_match_at: float = 0.0
+    last_voice_match_user_id: Optional[str] = None
     last_web_search_results: Optional[List[Dict[str, Any]]] = None
     last_web_search_query: Optional[str] = None
     user_label: Optional[str] = None
@@ -102,6 +107,13 @@ class RuntimeState:
     activity_context: Optional[str] = None # set by voice router from Discord Rich Presence
     relationship_hint: Optional[str] = None # set by voice router from per-user relationship data
     screen_context: Optional[str] = None    # set by screen awareness background thread
+    # Cached emotional tone for this turn — set by main.py / discord_bot.py
+    # before calling process_text_turn so _core.py doesn't re-detect.
+    # See audit LAT-2.
+    current_tone: Optional[str] = None      # EmotionalTone.name or None
+    # True when the user barged in over Rin's previous reply — the next
+    # turn's prompt asks her to briefly acknowledge the cut-off.
+    was_interrupted: bool = False
 
 @dataclass
 class ActionRequest:

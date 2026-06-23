@@ -1,36 +1,63 @@
+# Audio capture / playback / DSP
 numpy
 sounddevice
 webrtcvad
+soundfile
+librosa
+
+# Cloud + WebSocket plumbing
 websocket-client
 python-dotenv
 openai
-faster-whisper
-azure-cognitiveservices-speech
-openwakeword
-google-api-python-client 
-google-auth 
-google-auth-oauthlib 
-google-auth-httplib2
-mss
-resemblyzer
-librosa
-torch
-torchvision
-torchaudio
-pytest
-spacy
-sentence-transformers
-chromadb
-speechbrain
-discord.py
-discord-ext-voice-recv
-yt-dlp
 
-# Screen awareness (required for screen/game awareness features)
+# STT
+faster-whisper
+
+# TTS
+azure-cognitiveservices-speech
+
+# Wake-word
+openwakeword
+
+# Google APIs (used by tools/builtins for calendar / search / gmail)
+google-api-python-client
+google-auth
+google-auth-oauthlib
+google-auth-httplib2
+
+# Screenshot + image hashing for screen awareness
+mss
 pywin32
 Pillow
 imagehash
-soundfile
+
+# Voice ID (resemblyzer is the JIT fallback; speechbrain is the primary
+# ECAPA backend lazily loaded by voice/recognizer.py — see audit BUG-3).
+resemblyzer
+speechbrain
+huggingface_hub  # explicit even though speechbrain pulls it transitively
+
+# Torch (kept here so a fresh `pip install -r requirements.txt` works
+# without a separate index URL). torchvision was removed — nothing in
+# this codebase imports it (audit §5). torchaudio is required by
+# resemblyzer / speechbrain.
+torch
+torchaudio
+
+# NLU / embeddings
+spacy
+sentence-transformers
+chromadb
+
+# Discord
+discord.py
+discord-ext-voice-recv
+
+# Music tool
+yt-dlp
+
+# Tests
+pytest
 
 # RVC voice conversion (optional, install when ready for custom voice)
 # fairseq
@@ -46,9 +73,10 @@ soundfile
 # datasets
 # trl
 
-# Current versions installed (CUDA 13.0 nightly)
+# Current versions installed locally (CUDA 13.0 nightly) — kept as a
+# reference, not enforced. Pin in your own venv if you need
+# reproducibility.
 # --index-url https://download.pytorch.org/whl/nightly/cu130
-
-#torch==2.11.0.dev20260127+cu130
-#torchvision==0.25.0.dev20260127+cu130
-#torchaudio==2.11.0.dev20260127+cu130
+# torch==2.11.0.dev20260127+cu130
+# torchvision==0.25.0.dev20260127+cu130
+# torchaudio==2.11.0.dev20260127+cu130

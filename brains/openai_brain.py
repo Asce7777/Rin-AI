@@ -4,7 +4,7 @@ from __future__ import annotations
 import os
 import re
 from dataclasses import dataclass
-from typing import Callable, Optional
+from typing import Any, Callable, Dict, Optional
 
 try:
     from openai import OpenAI
@@ -64,6 +64,7 @@ def chat_stream(
     *,
     on_sentence: Optional[Callable[[str], None]] = None,
     timeout_s: float = 60.0,
+    first_sentence_min_chars: int = 0,
 ) -> str:
     """Stream tokens from OpenAI, calling *on_sentence* as each sentence completes.
 
@@ -80,19 +81,28 @@ def chat_stream(
 
     client = OpenAI()
 
-    # Use the streaming API
-    stream = client.responses.create(
-        model=cfg.model,
-        input=[
+    # Pass the audit-promised request timeout through to the SDK — see
+    # audit §4. Previously ``timeout_s`` was accepted but ignored, so a
+    # hung connection would block forever instead of failing fast.
+    create_kwargs: Dict[str, Any] = {
+        "model": cfg.model,
+        "input": [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": text},
         ],
-        store=cfg.store,
-        stream=True,
-    )
+        "store": cfg.store,
+        "stream": True,
+    }
+    if timeout_s and timeout_s > 0:
+        # Per-request timeout (does not mutate the global client config).
+        request_client = client.with_options(timeout=float(timeout_s))
+    else:
+        request_client = client
+    stream = request_client.responses.create(**create_kwargs)
 
     full_text = ""
     sentence_buf = ""
+    _emitted_count = 0
 
     for event in stream:
         # Extract delta text from the streaming event
@@ -122,8 +132,18 @@ def chat_stream(
                     break
                 end = m.end()
                 sentence = sentence_buf[:end].strip()
+                # Defer the first emission if it's below the configured
+                # minimum character threshold (e.g. single-word "Yes.").
+                if (
+                    _emitted_count == 0
+                    and first_sentence_min_chars > 0
+                    and sentence
+                    and len(sentence) < first_sentence_min_chars
+                ):
+                    break
                 sentence_buf = sentence_buf[end:]
                 if sentence:
+                    _emitted_count += 1
                     on_sentence(sentence)
 
     # Flush remaining buffer

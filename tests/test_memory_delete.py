@@ -1,9 +1,9 @@
+from memory import MemoryStore
 from memory.schemas import MemoryItem
-from memory.store import MemoryStore
 
 
 def test_memory_delete_marks_deleted(tmp_path):
-    store = MemoryStore(str(tmp_path))
+    store = MemoryStore(str(tmp_path / "rin_memory.db"))
     item = MemoryItem.new(
         user_id="u1",
         mtype="fact",

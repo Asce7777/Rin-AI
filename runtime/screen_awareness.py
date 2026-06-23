@@ -60,6 +60,19 @@ class ScreenContext:
     confidence: float = 0.0
     last_screenshot_path: Optional[str] = None
     last_hash: Optional[str] = None
+    # Proactive help: consecutive analyses that looked like an error, and a
+    # one-shot offer line for the agenda loop to voice (popped atomically).
+    error_streak: int = 0
+    pending_help_offer: str = ""
+    last_help_offer_time: float = 0.0
+
+    def pop_help_offer(self) -> Optional[str]:
+        """Return and clear the pending proactive-help line, if any."""
+        offer = self.pending_help_offer
+        if not offer:
+            return None
+        self.pending_help_offer = ""
+        return offer
 
     def to_context_string(self) -> str:
         """Render as a compact string for the LLM runtime context."""
@@ -287,14 +300,16 @@ def _analyze_openai(image_path: str, *, prompt: str, model: str) -> str:
 # ---------------------------------------------------------------------------
 
 def _cleanup_old_screenshots(directory: str, max_files: int = 20) -> None:
-    """Keep only the most recent screenshots to avoid disk bloat."""
+    """Trim screenshot folder by age first, then by count.
+
+    The age cap (``SCREENSHOT_RETENTION_DAYS``, default 7 days) is the primary
+    guard so we don't keep weeks of stale screen captures sitting on disk.
+    The ``max_files`` count cap is a secondary guard for bursty sessions that
+    snap many screenshots in a single day.
+    """
     try:
-        d = Path(directory)
-        if not d.exists():
-            return
-        files = sorted(d.glob("screen_*.png"), key=lambda p: p.stat().st_mtime)
-        while len(files) > max_files:
-            files.pop(0).unlink(missing_ok=True)
+        from runtime.retention import sweep_screenshots
+        sweep_screenshots(directory=directory, max_files=max_files)
     except Exception:
         pass
 
@@ -354,14 +369,20 @@ def screen_awareness_loop(
     last_periodic = 0.0
     _vision_cancel = threading.Event()
 
+    # Audit §5: previously this monkey-patched ``ollama_coordinator.user_turn_start``
+    # to set ``_vision_cancel`` before the real handler ran. The coordinator
+    # now exposes ``register_user_turn_start_hook`` so we don't have to
+    # rebind methods at a distance.
     if ollama_coordinator is not None:
-        _orig_turn_start = ollama_coordinator.user_turn_start
+        ollama_coordinator.register_user_turn_start_hook(_vision_cancel.set)
 
-        def _cancel_and_turn_start():
-            _vision_cancel.set()
-            _orig_turn_start()
-
-        ollama_coordinator.user_turn_start = _cancel_and_turn_start
+    # When screen awareness is starved by user activity it goes long
+    # stretches without firing. The user has no way to see this from logs
+    # (only successful captures print). Emit a one-line "still alive"
+    # heartbeat at most once per minute so it's clear the loop is running
+    # and *why* it isn't producing output.
+    last_defer_log = 0.0
+    DEFER_LOG_PERIOD = 60.0
 
     while not stop_event.is_set():
         stop_event.wait(2.0)
@@ -400,6 +421,11 @@ def screen_awareness_loop(
         # In game mode with cloud backend, skip coordinator deferral since
         # we won't be using the local GPU.
         if _backend == "local" and ollama_coordinator is not None and ollama_coordinator.should_screen_defer():
+            now_log = time.time()
+            if now_log - last_defer_log >= DEFER_LOG_PERIOD:
+                reason = "user_interacting" if ollama_coordinator.user_interacting else "post-turn cooldown"
+                print(f"[SCREEN] deferred ({reason}) — still alive, will retry")
+                last_defer_log = now_log
             continue
 
         path = _capture_screenshot(screenshot_dir)
@@ -433,8 +459,15 @@ def screen_awareness_loop(
             context.last_analysis_time = now
             context.confidence = 0.8 if trigger == "window_change" else 0.6
             context.last_hash = new_hash
+            _update_error_watch(context, analysis)
             if trigger != "periodic":
                 print(f"[SCREEN] {trigger}: {context.current_app} — {analysis}")
+            else:
+                # Compact one-line confirmation so users can verify the loop
+                # is producing useful output, without spamming the full
+                # scene description on every poll.
+                summary = (analysis or "").strip().splitlines()[0][:120]
+                print(f"[SCREEN] periodic: {context.current_app or 'unknown'} — {summary}")
 
         last_periodic = now
         _cleanup_old_screenshots(screenshot_dir)
@@ -459,3 +492,41 @@ def _looks_like_game(title_or_app: str) -> bool:
     """Heuristic: does the window title/app name look like a game?"""
     s = (title_or_app or "").lower()
     return any(kw in s for kw in _GAME_KEYWORDS)
+
+
+# ---------------------------------------------------------------------------
+# Proactive error help
+# ---------------------------------------------------------------------------
+
+_ERROR_MARKERS = (
+    "error message", "error dialog", "an error", "exception", "traceback",
+    "stack trace", "crash", "crashed", "failed to", "fatal", "blue screen",
+)
+# Two consecutive error-looking analyses ≈ the problem has been on screen
+# for at least one full capture interval — long enough that the user is
+# probably actually stuck, not just glancing at it.
+_ERROR_STREAK_THRESHOLD = 2
+# Don't offer help more than once per 15 minutes (Clippy guard).
+_HELP_OFFER_COOLDOWN_SEC = 900.0
+
+
+def _update_error_watch(context: ScreenContext, analysis: str) -> None:
+    """Queue a proactive help offer when an error persists on screen."""
+    s = (analysis or "").lower()
+    if any(marker in s for marker in _ERROR_MARKERS):
+        context.error_streak += 1
+    else:
+        context.error_streak = 0
+        return
+
+    now = time.time()
+    if context.error_streak < _ERROR_STREAK_THRESHOLD:
+        return
+    if (now - context.last_help_offer_time) < _HELP_OFFER_COOLDOWN_SEC:
+        return
+    where = f" in {context.current_app}" if context.current_app else ""
+    context.pending_help_offer = (
+        f"Hey, I keep seeing an error{where} on your screen. Want a hand with it?"
+    )
+    context.last_help_offer_time = now
+    context.error_streak = 0

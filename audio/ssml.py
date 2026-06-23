@@ -140,31 +140,8 @@ _EMPHASIS_WORDS = {
 }
 
 
-def _add_emphasis(text: str) -> str:
-    """Wrap key words in SSML <emphasis> tags for natural vocal stress.
-
-    Input text should NOT be XML-escaped yet (we'll escape the parts around
-    the emphasis tags later).
-    """
-    if not text:
-        return text
-
-    def _maybe_emphasize(match: re.Match) -> str:
-        word = match.group(0)
-        if word.lower().rstrip(".,!?;:") in _EMPHASIS_WORDS:
-            clean = _escape_ssml(word)
-            return f'<emphasis level="moderate">{clean}</emphasis>'
-        return _escape_ssml(word)
-
-    # Split on words while preserving whitespace
-    parts = re.split(r"(\S+)", text)
-    result = []
-    for part in parts:
-        if part and not part.isspace():
-            result.append(_maybe_emphasize(re.match(r"(.+)", part)))
-        else:
-            result.append(part)
-    return "".join(result)
+# NOTE: ``_add_emphasis`` (raw-text variant) was removed — see audit §4. The
+# real path always pre-escapes text and calls ``_add_emphasis_to_escaped``.
 
 
 def _add_emphasis_to_escaped(escaped_text: str) -> str:
@@ -187,19 +164,8 @@ def _add_emphasis_to_escaped(escaped_text: str) -> str:
     return re.sub(r"\b\w+\b", _wrap_emphasis, escaped_text)
 
 
-# ---------------------------------------------------------------------------
-# Detect user names for emphasis
-# ---------------------------------------------------------------------------
-
-def _detect_names_for_emphasis(text: str, user_names: Optional[set] = None) -> str:
-    """Optionally emphasize user names in text."""
-    if not user_names or not text:
-        return text
-    for name in user_names:
-        if name.lower() in text.lower():
-            pattern = re.compile(re.escape(name), re.IGNORECASE)
-            text = pattern.sub(f'<emphasis level="strong">{_escape_ssml(name)}</emphasis>', text)
-    return text
+# NOTE: ``_detect_names_for_emphasis`` was removed — see audit §4. It had no
+# callers and produced double-escaped output anyway.
 
 
 # ---------------------------------------------------------------------------
@@ -233,7 +199,6 @@ def wrap_ssml_enhanced(
     mood_valence: float = 0.0,
     add_jitter: bool = True,
     add_emphasis_markers: bool = True,
-    sentence_index: int = 0,
 ) -> str:
     """Wrap text in SSML with full mood-aware modulation.
 
@@ -251,8 +216,9 @@ def wrap_ssml_enhanced(
         mood_valence: Rin's current valence [-1, 1].
         add_jitter: Whether to add per-sentence random variation.
         add_emphasis_markers: Whether to wrap key words in <emphasis>.
-        sentence_index: Index of this sentence within the response
-                       (used to vary jitter seed for consistency).
+
+    NOTE: A previously-documented ``sentence_index`` parameter was removed —
+    see audit §4. It was never read.
     """
     params = _compute_modulated_params(tone, mood_energy=mood_energy, mood_valence=mood_valence)
     if add_jitter:

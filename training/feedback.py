@@ -23,6 +23,15 @@ from typing import Any, Dict, List, Literal, Optional
 from training.data_collector import TRAINING_DATA_DIR
 
 
+def _feedback_enabled() -> bool:
+    """Check the global kill-switch at call time so env changes / tests can flip it."""
+    try:
+        from config import TRAINING_FEEDBACK_ENABLED
+        return bool(TRAINING_FEEDBACK_ENABLED)
+    except Exception:
+        return True
+
+
 _lock = threading.RLock()
 
 
@@ -131,6 +140,8 @@ class FeedbackManager:
         discord_message_id: Optional[int] = None,
     ) -> None:
         """Record a turn for later feedback rating."""
+        if not _feedback_enabled():
+            return
         with _lock:
             turn = {
                 "user_id": user_id,
@@ -195,6 +206,8 @@ class FeedbackManager:
             rejected=rejected,
             metadata=metadata or {},
         )
+        if not _feedback_enabled():
+            return pair
         try:
             with _dpo_path().open("a", encoding="utf-8") as f:
                 f.write(json.dumps(pair.to_dict(), ensure_ascii=False) + "\n")
@@ -216,6 +229,8 @@ class FeedbackManager:
             source=source,
             brain_source=turn.get("brain_source", ""),
         )
+        if not _feedback_enabled():
+            return entry
         try:
             with _feedback_path().open("a", encoding="utf-8") as f:
                 f.write(json.dumps(entry.to_dict(), ensure_ascii=False) + "\n")

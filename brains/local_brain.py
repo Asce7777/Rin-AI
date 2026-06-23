@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -33,9 +34,51 @@ def _healthcheck(cfg: OllamaConfig, timeout_s: float = 1.0) -> bool:
         return False
 
 
+# Positive-cache the /api/tags healthcheck so every chat/chat_stream call
+# doesn't re-probe Ollama. Once we've seen it alive, every successful
+# request refreshes the TTL via touch_server_alive(); we only re-verify
+# when the cache expires or a request has explicitly marked it stale.
+_HEALTH_CACHE_TTL_S = 30.0
+_health_cache_lock = threading.Lock()
+_health_cache: dict[str, float] = {}  # host -> expiry epoch (positive entries only)
+
+
+def _health_cache_hit(host: str) -> bool:
+    with _health_cache_lock:
+        expiry = _health_cache.get(host, 0.0)
+    return expiry > time.time()
+
+
+def _health_cache_set(host: str, ttl: float = _HEALTH_CACHE_TTL_S) -> None:
+    with _health_cache_lock:
+        _health_cache[host] = time.time() + ttl
+
+
+def _health_cache_clear(host: str) -> None:
+    with _health_cache_lock:
+        _health_cache.pop(host, None)
+
+
+def touch_server_alive(cfg: OllamaConfig) -> None:
+    """Mark Ollama as alive (call after any successful request).
+
+    Also discards the model from the "already unloaded" set, since a
+    successful chat/vision response means the model is resident again
+    (Ollama auto-loads on demand). Without this, a single idle unload
+    would permanently disable subsequent unload_model() calls for the
+    rest of the process lifetime — see audit BUG-2.
+    """
+    _health_cache_set(cfg.host)
+    _UNLOADED_MODELS.discard(cfg.model)
+
+
 def ensure_server_running(cfg: OllamaConfig) -> None:
-    if _healthcheck(cfg):
+    if _health_cache_hit(cfg.host):
         return
+    if _healthcheck(cfg):
+        _health_cache_set(cfg.host)
+        return
+    _health_cache_clear(cfg.host)
     if not cfg.auto_start:
         raise RuntimeError("[OLLAMA] Not running and auto-start disabled.")
 
@@ -56,6 +99,7 @@ def ensure_server_running(cfg: OllamaConfig) -> None:
     t0 = time.time()
     while time.time() - t0 < 8.0:
         if _healthcheck(cfg, timeout_s=1.0):
+            _health_cache_set(cfg.host)
             print("[OLLAMA] Server is up.")
             return
         time.sleep(0.25)
@@ -138,6 +182,7 @@ def chat(
             raw = resp.read().decode("utf-8")
             j = json.loads(raw)
             msg = (j.get("message") or {}).get("content") or ""
+            touch_server_alive(cfg)
             return str(msg).strip()
     except urllib.error.HTTPError as e:
         body = ""
@@ -145,6 +190,7 @@ def chat(
             body = e.read().decode("utf-8", errors="ignore")
         except Exception:
             pass
+        _health_cache_clear(cfg.host)
         raise RuntimeError(f"Ollama HTTP {e.code}: {body or e.reason}") from e
 
 
@@ -155,6 +201,7 @@ def chat_stream(
     *,
     on_sentence: "Optional[Callable[[str], None]]" = None,
     timeout_s: float = 60.0,
+    first_sentence_min_chars: int = 0,
 ) -> str:
     """Stream tokens from Ollama, calling *on_sentence* as each sentence completes.
 
@@ -222,13 +269,27 @@ def chat_stream(
 
                 if on_sentence and _SENTENCE_END.search(buffer):
                     sentence = buffer.strip()
-                    if sentence:
+                    # Defer the first emission if the buffered text hasn't
+                    # reached the configured minimum length yet. Prevents
+                    # single-word first "sentences" ("Yes.") from spawning
+                    # an expensive TTS round-trip on a useless fragment.
+                    defer = (
+                        sentence
+                        and _sentence_count == 0
+                        and first_sentence_min_chars > 0
+                        and len(sentence) < first_sentence_min_chars
+                    )
+                    if sentence and not defer:
                         _sentence_count += 1
                         if _sentence_count == 1:
                             print(f"[STREAM] first-token: {_t_first_token - _t_request:.2f}s, "
                                   f"first-sentence: {time.perf_counter() - _t_request:.2f}s")
                         on_sentence(sentence)
-                    buffer = ""
+                        buffer = ""
+                    elif not defer:
+                        # Empty sentence after strip(): safe to clear
+                        buffer = ""
+                    # else: keep buffer intact so next token can extend it
 
                 if chunk.get("done"):
                     break
@@ -239,8 +300,10 @@ def chat_stream(
             body = e.read().decode("utf-8", errors="ignore")
         except Exception:
             pass
+        _health_cache_clear(cfg.host)
         raise RuntimeError(f"Ollama HTTP {e.code}: {body or e.reason}") from e
 
+    touch_server_alive(cfg)
     if on_sentence and buffer.strip():
         _sentence_count += 1
         if _sentence_count == 1 and _t_first_token:
@@ -300,6 +363,7 @@ def vision_chat(
             raw = resp.read().decode("utf-8")
             j = json.loads(raw)
             msg = (j.get("message") or {}).get("content") or ""
+            touch_server_alive(cfg)
             return str(msg).strip()
     except urllib.error.HTTPError as e:
         body = ""
@@ -307,9 +371,15 @@ def vision_chat(
             body = e.read().decode("utf-8", errors="ignore")
         except Exception:
             pass
+        _health_cache_clear(cfg.host)
         raise RuntimeError(f"Ollama vision HTTP {e.code}: {body or e.reason}") from e
 
 
+# Audit BUG-2 / §4: this set short-circuits redundant ``ollama stop`` calls
+# for models that are already unloaded. It is **not** a permanent flag — the
+# successful chat/generate paths in ``call_local`` (line ~72) discard the
+# model from this set, so a subsequent idle-timeout will re-trigger the
+# unload as expected.
 _UNLOADED_MODELS: set = set()
 
 

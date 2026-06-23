@@ -18,6 +18,14 @@ _DECAY_RATE_PER_MIN = 0.02
 _NEUTRAL_VALENCE = 0.0
 _NEUTRAL_ENERGY = 0.5
 
+# Human-readable causes for notable mood shifts, keyed by interaction tone.
+_TONE_REASONS = {
+    EmotionalTone.EXCITED:    "the conversation got really fun",
+    EmotionalTone.PLAYFUL:    "we've been joking around",
+    EmotionalTone.SAD:        "the conversation turned a bit heavy",
+    EmotionalTone.FRUSTRATED: "things got kind of frustrating",
+}
+
 
 @dataclass
 class MoodState:
@@ -25,6 +33,9 @@ class MoodState:
     energy: float = 0.5       # 0.0 (sluggish/bored) to 1.0 (hyper/excited)
     last_updated: float = 0.0
     interaction_count: int = 0
+    # Why the mood last shifted noticeably ("we've been joking around").
+    # Lets prompts ground the mood instead of it being an unexplained dial.
+    last_reason: str = ""
 
     def decay(self) -> None:
         """Drift toward neutral based on elapsed idle time."""
@@ -68,6 +79,11 @@ class MoodState:
         self.valence = max(-1.0, min(1.0, self.valence + dv))
         self.energy = max(0.0, min(1.0, self.energy + de))
 
+        # Only meaningful shifts overwrite the reason — a NEUTRAL turn
+        # shouldn't erase "we've been joking around".
+        if abs(dv) >= 0.08:
+            self.last_reason = _TONE_REASONS.get(tone, "")
+
     def get_mood_label(self) -> str:
         """Human-readable mood label."""
         if self.energy < 0.25:
@@ -93,7 +109,11 @@ class MoodState:
         label = self.get_mood_label()
         if label == "neutral":
             return ""
-        return f"(Rin's current mood: {label}. Let this subtly influence your tone — don't announce it.)"
+        because = f", because {self.last_reason}" if self.last_reason else ""
+        return (
+            f"(Rin's current mood: {label}{because}. "
+            "Let this subtly influence your tone — don't announce it.)"
+        )
 
     def to_dict(self) -> dict:
         return {
@@ -101,6 +121,7 @@ class MoodState:
             "energy": round(self.energy, 4),
             "last_updated": self.last_updated,
             "interaction_count": self.interaction_count,
+            "last_reason": self.last_reason,
         }
 
     @classmethod
@@ -110,6 +131,7 @@ class MoodState:
             energy=float(d.get("energy", 0.5)),
             last_updated=float(d.get("last_updated", 0.0)),
             interaction_count=int(d.get("interaction_count", 0)),
+            last_reason=str(d.get("last_reason", "")),
         )
 
 
@@ -117,30 +139,46 @@ class MoodState:
 # Persistence helpers (SQLite)
 # ---------------------------------------------------------------------------
 
+def _ensure_reason_column(db_conn) -> None:
+    """Add the ``reason`` column to pre-existing mood_state tables."""
+    try:
+        db_conn.execute("ALTER TABLE mood_state ADD COLUMN reason TEXT DEFAULT ''")
+        db_conn.commit()
+    except Exception:
+        pass  # column already exists
+
+
 def load_mood(db_conn) -> MoodState:
     """Load mood from SQLite. Returns default if not found."""
     try:
+        _ensure_reason_column(db_conn)
         row = db_conn.execute("SELECT * FROM mood_state WHERE id='__rin__'").fetchone()
         if row:
+            try:
+                reason = str(row["reason"] or "")
+            except Exception:
+                reason = ""
             return MoodState(
                 valence=float(row["valence"]),
                 energy=float(row["energy"]),
                 last_updated=float(row["last_updated"]),
                 interaction_count=int(row["interaction_count"]),
+                last_reason=reason,
             )
-    except Exception:
-        pass
+    except Exception as e:
+        print(f"[MOOD] load failed (using default mood): {e}")
     return MoodState(last_updated=time.time())
 
 
 def save_mood(db_conn, mood: MoodState) -> None:
     """Save mood to SQLite."""
     try:
+        _ensure_reason_column(db_conn)
         db_conn.execute(
-            """INSERT OR REPLACE INTO mood_state (id, valence, energy, last_updated, interaction_count)
-               VALUES ('__rin__', ?, ?, ?, ?)""",
-            (mood.valence, mood.energy, mood.last_updated, mood.interaction_count),
+            """INSERT OR REPLACE INTO mood_state (id, valence, energy, last_updated, interaction_count, reason)
+               VALUES ('__rin__', ?, ?, ?, ?, ?)""",
+            (mood.valence, mood.energy, mood.last_updated, mood.interaction_count, mood.last_reason),
         )
         db_conn.commit()
-    except Exception:
-        pass
+    except Exception as e:
+        print(f"[MOOD] save failed: {e}")

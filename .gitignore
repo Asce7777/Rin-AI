@@ -16,15 +16,35 @@ log_archive/
 memory_db/
 memory_chroma/
 voice_db/
+identity_map.json
 
 # Screenshots
 screenshots/
 
+# Generated images (vision / image-gen outputs)
+generated_images/
+
+# TTS wav output dirs (recreated at runtime)
+cli_tts/
+discord_tts/
+
 # Training data
 training_data/
 
+# STT debug captures
+stt_debug/
+
+# Voice embedding model downloads (ECAPA weights, etc.)
+voice_models/
+
 # Test cache
 pytest-cache-files-*
+.pytest_cache/
+
+# Backup / tmp / debug artifacts
+*.bak
+*.tmp
+import_trace.txt
 
 # Editor / OS
 .vscode/

@@ -5,7 +5,33 @@ import sqlite3
 import threading
 import time
 from pathlib import Path
-from typing import Dict, Optional
+from typing import Dict, Iterable, Optional
+
+
+def is_protected_user(
+    user_id: Optional[str],
+    *,
+    protected_ids: Optional[Iterable[str]] = None,
+) -> bool:
+    """Return True iff ``user_id`` is in the configured protected set.
+
+    Used by every "is this person allowed to do an admin/tool action" check.
+    Centralized here so we don't sprinkle hardcoded usernames (e.g. "nathan")
+    across the codebase — see audit BUG-4.
+
+    ``protected_ids`` defaults to ``config.IDENTITY_PROTECTED_IDS`` (lazy
+    import to avoid a circular dep at module load).
+    """
+    if protected_ids is None:
+        from config import IDENTITY_PROTECTED_IDS  # local to avoid cycles
+        protected_ids = IDENTITY_PROTECTED_IDS or []
+    norm = (user_id or "").strip().lower()
+    if not norm:
+        return False
+    for pid in protected_ids:
+        if (str(pid) or "").strip().lower() == norm:
+            return True
+    return False
 
 
 class IdentityMap:

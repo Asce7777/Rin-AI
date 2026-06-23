@@ -207,6 +207,17 @@ class ConversationContext:
     def mark_silence_initiated(self) -> None:
         self.last_silence_initiated_at = time.time()
 
+    def reset_pending_question(self) -> None:
+        """Clear any awaiting-answer state.
+
+        Called when Rin goes to sleep: a goodnight line that happened to be
+        phrased as a question ("sweet dreams, yeah?") must not trigger a
+        "Take your time — what do you think?" nudge right after waking.
+        """
+        self.pending_question = False
+        self.pending_question_at = 0.0
+        self.pending_question_text = ""
+
     def get_dominant_tone(self) -> EmotionalTone:
         """Get the dominant emotional tone from recent history."""
         if not self.tone_history:
@@ -320,6 +331,27 @@ class GroupConversationContext:
     def is_group_mode(self, threshold: int = 2, window_sec: float = 60.0) -> bool:
         return self.get_active_speaker_count(window_sec) >= threshold
 
+    def group_mode_hint(
+        self,
+        *,
+        threshold: int = 2,
+        window_sec: float = 60.0,
+    ) -> Optional[str]:
+        """Return the LLM-prompt hint for group mode, or None when inactive.
+
+        Centralized here (audit §5) — previously the discord bot built this
+        same hint string in two different places. Returning ``None`` makes
+        callers' "if hint:" branching trivial.
+        """
+        if not self.is_group_mode(threshold=threshold, window_sec=window_sec):
+            return None
+        n_speakers = self.get_active_speaker_count(window_sec)
+        return (
+            f"GROUP MODE ({n_speakers} speakers active): "
+            "Keep responses to 1-2 short sentences max. "
+            "You're one of several people talking."
+        )
+
     def get_utterances_in_window(self, window_sec: float = 3.0) -> List[tuple]:
         """Return recent utterances within the window."""
         cutoff = time.time() - window_sec
@@ -350,13 +382,15 @@ class GroupConversationContext:
             return False
         return (time.time() - self._last_response_at) < self.RESPONSE_COOLDOWN_SEC
 
-    def get_buffered_context(self, max_lines: int = 8) -> str:
+    def get_buffered_context(self, max_lines: int = 8, window_sec: Optional[float] = None) -> str:
         """Return recent group messages as context for Rin's response.
 
         This lets Rin see the conversational flow rather than just the
-        one utterance that triggered her response.
+        one utterance that triggered her response. Pass ``window_sec`` to
+        widen the lookback (e.g. spontaneous remarks fire after ≥60s of
+        silence, beyond the default window).
         """
-        cutoff = time.time() - self.MESSAGE_BUFFER_WINDOW_SEC
+        cutoff = time.time() - (window_sec if window_sec is not None else self.MESSAGE_BUFFER_WINDOW_SEC)
         recent = [(uid, txt, ts) for uid, txt, ts in self._message_buffer if ts >= cutoff]
         if not recent:
             return ""
@@ -428,6 +462,7 @@ def should_rin_engage(
     busy_utterances: int = 2,
     busy_window: float = 3.0,
     silence_before_interject: float = 4.0,
+    silence_sec: Optional[float] = None,
 ) -> bool:
     """Decide whether Rin should respond to this utterance in a group setting.
 
@@ -437,6 +472,11 @@ def should_rin_engage(
     - Enforce a response cooldown to prevent rapid-fire replies.
     - Stay silent during rapid cross-talk between other users.
     - May interject during natural pauses if nobody is talking.
+
+    ``silence_sec`` should be the silence measured *before* the current
+    utterance was recorded via ``record_speech()`` — otherwise the just-
+    recorded timestamp makes silence ~0 and the natural-pause branch can
+    never fire.
     """
     # Not in group mode -> always engage (1-on-1 behavior)
     if not group_ctx.is_group_mode(group_threshold, speaker_window):
@@ -466,7 +506,7 @@ def should_rin_engage(
         return False
 
     # Maybe respond: natural pause has occurred
-    silence = group_ctx.silence_since_anyone()
+    silence = silence_sec if silence_sec is not None else group_ctx.silence_since_anyone()
     if silence >= silence_before_interject:
         return True
 
@@ -519,6 +559,37 @@ def decide_interjection(
     return "none", ""
 
 
+_CONTINUE_TOPIC_SYSTEM_PROMPT = """\
+You are Rin. The conversation went quiet after a completed exchange. \
+Generate ONE short, casual line (max ~15 words) that naturally picks the \
+conversation back up — follow up on the last topic, ask a related question, \
+or offer a thought about it. Do NOT say "how can I help" — you're a friend, \
+not a call center. Do NOT use ACTION lines or tool calls."""
+
+
+def generate_continue_topic_line(ctx: ConversationContext, call_local) -> str:
+    """Generate a topic-continuation line for a long-silence interjection.
+
+    ``decide_interjection()`` signals *when* to continue the topic but has
+    no LLM access, so the suggested line comes from here. Returns "" on
+    failure so callers can simply skip speaking.
+    """
+    user_part = (ctx.last_user_text or "").strip()[:300]
+    rin_part = (ctx.last_rin_text or "").strip()[:300]
+    if not user_part and not rin_part:
+        return ""
+    convo = f"User last said: {user_part}\nYou last said: {rin_part}"
+    try:
+        meta: dict = {}
+        line = call_local(convo, _CONTINUE_TOPIC_SYSTEM_PROMPT, meta)
+        line = (line or "").strip().splitlines()[0].strip() if line else ""
+        if line and len(line) < 200 and not line.upper().startswith("ACTION:"):
+            return line
+    except Exception as e:
+        print(f"[CONVERSATION] continue_topic generation failed: {e}")
+    return ""
+
+
 def should_use_backchannel(
     intent_confidence: float,
     *,
@@ -546,20 +617,8 @@ def is_rin_question(reply: str) -> bool:
 # ---------------------------------------------------------------------------
 # Backchannel response generation
 # ---------------------------------------------------------------------------
-
-_BACKCHANNEL_SYSTEM_PROMPT = """\
-You are Rin, giving a very brief acknowledgment or follow-up to something the user said.
-Your response should be 1 short sentence (under 10 words).
-Match the user's emotional tone. If they said something:
-- Funny → respond with humor ("haha, fair enough")
-- Sad → be gentle ("aw, that sucks")
-- Random → be curious ("wait, what?") or acknowledge ("hmm, interesting")
-- Unclear → ask for clarification ("sorry, what was that?")
-Do NOT give long answers. Do NOT use tool calls or actions.
-"""
-
-
-def generate_backchannel_prompt(user_text: str, tone: EmotionalTone) -> str:
-    """Build a prompt for generating a contextual backchannel response."""
-    tone_hint = tone_instruction(tone)
-    return f"{_BACKCHANNEL_SYSTEM_PROMPT}\n{tone_hint}\nUser said: \"{user_text}\""
+# Audit REF-4 / §4: previously this module owned a separate
+# ``_BACKCHANNEL_SYSTEM_PROMPT`` that lived next to ``runtime/backchannel.py``'s
+# own copy. They are now consolidated in ``runtime.backchannel``; this
+# alias keeps existing imports working.
+from runtime.backchannel import generate_backchannel_prompt  # noqa: E402,F401

@@ -270,27 +270,11 @@ class VoiceProfileStore:
             self._save_profile(prof)
             return prof
 
-    def clone_profile_to_id(self, source_user_id: str, target_user_id: str, *, name: Optional[str] = None) -> VoiceProfile:
-        if not source_user_id or not target_user_id:
-            raise ValueError("user_id_empty")
-        with self._lock:
-            src = self._load_profile(source_user_id)
-            if not src:
-                raise ValueError("source_not_found")
-            if self._load_profile(target_user_id):
-                raise ValueError("target_exists")
-            now = time.time()
-            emb_list = [e.astype(np.float32) for e in (src.embeddings or [src.embedding])]
-            emb_avg = np.mean(np.stack(emb_list), axis=0).astype(np.float32)
-            mean, std, count = _compute_calibration(emb_list)
-            prof = VoiceProfile(
-                user_id=target_user_id, name=name or src.name,
-                embedding=emb_avg, embeddings=emb_list,
-                created_at=now, last_seen_at=now,
-                calib_mean=mean, calib_std=std, calib_count=count,
-            )
-            self._save_profile(prof)
-            return prof
+    # Audit §4: clone_profile_to_id() was defined but had zero call sites.
+    # Removed in favor of the existing ``upsert_profile_with_id`` flow,
+    # which is what every admin command actually uses to relabel a
+    # profile. Reintroduce here if/when an explicit "duplicate this voice
+    # under a new id" UX shows up.
 
     def find_by_name(self, name: str) -> Optional[VoiceProfile]:
         key = self._canon_name(name)
@@ -365,6 +349,26 @@ class VoiceProfileStore:
         with self._lock:
             row = self._conn.execute("SELECT COUNT(*) FROM voice_profiles").fetchone()
             return row[0] if row else 0
+
+    def get_profile(self, user_id: str) -> Optional[VoiceProfile]:
+        """Public lookup by canonical ``user_id``.
+
+        The legacy in-memory store exposed ``_profiles`` as a public-ish dict
+        and downstream code (``commands_link``, ``tool_dispatch``, status
+        renderers) read it directly. This method preserves that ergonomic
+        without leaking the SQLite row layout.
+        """
+        return self._load_profile(user_id)
+
+    def count(self) -> int:
+        """Number of enrolled voice profiles (cheap COUNT(*) wrapper)."""
+        with self._lock:
+            row = self._conn.execute("SELECT COUNT(*) FROM voice_profiles").fetchone()
+            return int(row[0]) if row else 0
+
+    def has_any(self) -> bool:
+        """True iff at least one voice profile is enrolled."""
+        return self.count() > 0
 
     def clear_all(self) -> None:
         with self._lock:

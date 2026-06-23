@@ -1,31 +1,9 @@
 from __future__ import annotations
-import json
-from typing import Any, Dict, Optional
 
-def safe_json_loads(s: str) -> Optional[Dict[str, Any]]:
-    if not s:
-        return None
-    s = s.strip()
+# Canonical implementation lives in runtime.text_utils; re-exported here so
+# memory-layer callers keep their import path (was a verbatim duplicate).
+from runtime.text_utils import safe_json_loads  # noqa: F401
 
-    try:
-        obj = json.loads(s)
-        if isinstance(obj, dict):
-            return obj
-    except Exception:
-        pass
-
-    # Try to extract first {...}
-    a = s.find("{")
-    b = s.rfind("}")
-    if a >= 0 and b > a:
-        chunk = s[a:b+1]
-        try:
-            obj = json.loads(chunk)
-            if isinstance(obj, dict):
-                return obj
-        except Exception:
-            return None
-    return None
 
 def clamp(x: float, lo: float, hi: float) -> float:
     return max(lo, min(hi, float(x)))

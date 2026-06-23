@@ -19,9 +19,25 @@ with a single source of truth.
 """
 from __future__ import annotations
 
+import atexit
+import os
 import threading
 import time
 from contextlib import contextmanager
+from typing import Callable, List, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from brains.local_brain import OllamaConfig
+
+
+def _env_float(name: str, default: float) -> float:
+    raw = os.environ.get(name)
+    if not raw:
+        return default
+    try:
+        return float(raw)
+    except (TypeError, ValueError):
+        return default
 
 
 class OllamaCoordinator:
@@ -30,8 +46,12 @@ class OllamaCoordinator:
     # Seconds after a user turn ends before screen awareness is allowed
     # to submit a vision request.  Prevents the race where the user starts
     # speaking immediately after Rin finishes and the chat request queues
-    # behind a freshly submitted vision call.
-    SCREEN_COOLDOWN_SEC: float = 8.0
+    # behind a freshly submitted vision call. Lowered from 8.0 -> 3.5 in
+    # 2026-05 because the original value combined with the 20s periodic
+    # interval starved screen awareness during normal back-and-forth
+    # conversation (turn-after-turn within 8s gave it zero windows to
+    # fire). Override with RIN_SCREEN_COOLDOWN_SEC.
+    SCREEN_COOLDOWN_SEC: float = _env_float("RIN_SCREEN_COOLDOWN_SEC", 3.5)
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -51,6 +71,10 @@ class OllamaCoordinator:
 
         # Timestamp when the last user turn ended — used for cooldown
         self._last_turn_end: float = 0.0
+
+        # Callbacks fired at the start of every user turn (audit §5).
+        # Used by screen awareness to abort an in-flight vision call.
+        self._turn_start_hooks: List[Callable[[], None]] = []
 
     # ------------------------------------------------------------------
     # Activity tracking (replaces _touch_ollama_activity / _ollama_unloaded)
@@ -83,8 +107,28 @@ class OllamaCoordinator:
         """Called when the user starts speaking / a turn begins.
 
         Screen awareness will defer from this point until user_turn_end().
+        Registered hooks (e.g. ``runtime/screen_awareness.py``'s vision
+        cancel event) fire first so the in-flight vision call is aborted
+        before the user's chat reaches Ollama. See audit §5 — this used
+        to be a monkey-patch over ``user_turn_start``; the explicit hook
+        list is much easier to reason about.
         """
+        for hook in list(self._turn_start_hooks):
+            try:
+                hook()
+            except Exception:
+                pass
         self._user_interacting = True
+
+    def register_user_turn_start_hook(self, hook: Callable[[], None]) -> None:
+        """Register a callback to fire when ``user_turn_start`` is called.
+
+        Used by screen awareness to set its ``_vision_cancel`` event so the
+        in-flight ``llava`` request is aborted as soon as the user starts
+        a new turn. Any number of hooks may be registered; exceptions are
+        suppressed so a buggy hook can't break the turn flow.
+        """
+        self._turn_start_hooks.append(hook)
 
     def user_turn_end(self) -> None:
         """Called when the full response has been delivered to the user."""
@@ -106,6 +150,16 @@ class OllamaCoordinator:
 
         While active, ``should_screen_defer()`` returns True.  Also
         updates activity tracking on entry and exit.
+
+        Audit REF-7: production turn flow runs through ``user_turn_start``
+        / ``user_turn_end`` (set from main.py / discord_bot.py around the
+        STT capture and TTS playback respectively), which already keeps
+        screen awareness deferred. ``chat_session`` is therefore only
+        used by the **startup warmup ping** in main.py / discord_bot.py
+        — that's a non-user-facing chat where ``_user_interacting`` is
+        False but we still don't want screen awareness to race the cold
+        Ollama process. Keeping it as a thin context manager is cheap
+        and makes the warmup intent explicit.
 
         Usage::
 
@@ -131,6 +185,82 @@ class OllamaCoordinator:
     # ------------------------------------------------------------------
     # Screen awareness gating
     # ------------------------------------------------------------------
+
+    # ------------------------------------------------------------------
+    # Process-level lifecycle wiring (unload on exit + idle unloader)
+    # ------------------------------------------------------------------
+
+    def register_process_lifecycle(
+        self,
+        cfg: "OllamaConfig",
+        *,
+        extra_unload_configs: "list[OllamaConfig] | None" = None,
+        idle_unload_seconds: int = 0,
+        warmup_lock: "threading.Lock | None" = None,
+        register_atexit: bool = True,
+    ) -> None:
+        """Wire atexit unload + optional idle-unload monitor for this process.
+
+        Consolidates what `main.py` and `discord_bot.py` used to do in two
+        separate copy-pasted blocks. Safe to call at most once per process;
+        repeated calls install a second monitor thread, which you don't want.
+
+        Parameters
+        ----------
+        cfg:
+            OllamaConfig for the primary chat model. Used by both the idle-
+            unload monitor and the atexit hook.
+        extra_unload_configs:
+            Additional configs (e.g. the vision model) whose models should
+            also be unloaded at process exit. Only consulted for atexit; the
+            idle monitor only targets *cfg*.
+        idle_unload_seconds:
+            If > 0, a background thread will `ollama stop <model>` after the
+            chat model has been idle for this many seconds. 0 disables it.
+        warmup_lock:
+            Optional lock held by the entry-point's warmup path. Passed so
+            we can avoid unloading right as a warmup is starting.
+        register_atexit:
+            If True (default), install an atexit hook that unloads all
+            configured models. Pass False when the entry point manages
+            atexit itself.
+        """
+        from brains.local_brain import unload_model  # local import avoids cycle
+
+        unload_cfgs = [cfg] + list(extra_unload_configs or [])
+
+        if register_atexit:
+            def _unload_on_exit() -> None:
+                if not self.model_loaded:
+                    return
+                try:
+                    for c in unload_cfgs:
+                        try:
+                            unload_model(c)
+                        except Exception:
+                            pass
+                finally:
+                    self.mark_unloaded()
+
+            atexit.register(_unload_on_exit)
+
+        if idle_unload_seconds and idle_unload_seconds > 0:
+            def _idle_monitor() -> None:
+                while True:
+                    time.sleep(10.0)
+                    if not self.model_loaded:
+                        continue
+                    if self.idle_seconds < float(idle_unload_seconds):
+                        continue
+                    if warmup_lock is not None and warmup_lock.locked():
+                        continue
+                    try:
+                        unload_model(cfg)
+                    finally:
+                        self.mark_unloaded()
+
+            t = threading.Thread(target=_idle_monitor, daemon=True, name="ollama-idle-monitor")
+            t.start()
 
     def should_screen_defer(self) -> bool:
         """Screen awareness calls this before every vision analysis.

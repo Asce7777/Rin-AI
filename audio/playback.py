@@ -32,11 +32,6 @@ def play_wav(path: str, cancel_event: Optional[threading.Event] = None) -> None:
         print(f"[PLAYBACK] failed to read {path}: {e}")
         return
 
-    finished = threading.Event()
-
-    def _callback(outdata, frames, time_info, status):
-        pass
-
     try:
         sd.play(data, samplerate)
         duration = len(data) / samplerate

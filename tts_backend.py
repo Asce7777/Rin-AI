@@ -9,7 +9,11 @@ import azure.cognitiveservices.speech as speechsdk
 
 from config import AZURE_VOICE
 
-_TTS_WAV_DIR = Path("cli_tts")
+# Per-PID subdir so two CLI instances launched from the same workspace don't
+# trample each other's wav files (and don't accidentally delete each other's
+# in-flight audio at startup) — see audit LAT-12. The cleanup logic in
+# main.py now only sweeps this process's directory.
+_TTS_WAV_DIR = Path("cli_tts") / f"pid_{os.getpid()}"
 
 
 class TTS:
@@ -37,6 +41,12 @@ class TTS:
             raise RuntimeError("AZURE_SPEECH_REGION is not set (check your .env).")
 
         self._lock = threading.Lock()
+        # Separate lock for the file-output streaming pipeline so it doesn't
+        # contend with `speak()` (which holds ``_lock`` for direct playback).
+        # Audit §5: ``synthesize_to_file`` previously had no synchronization;
+        # the streaming TTS worker is single-threaded today but other callers
+        # could race against the shared SpeechConfig.
+        self._file_lock = threading.Lock()
         self._synth: Optional[speechsdk.SpeechSynthesizer] = None
 
         self._speech_config = speechsdk.SpeechConfig(subscription=self.key, region=self.region)
@@ -44,6 +54,25 @@ class TTS:
 
         self._mood_energy: float = 0.5
         self._mood_valence: float = 0.0
+
+        # Pre-warm the Azure Speech WebSocket connection so the first call
+        # doesn't pay TLS+auth handshake cost (~300-800ms) — see audit
+        # LAT-3. We hold a long-lived "probe" synthesizer with no audio
+        # output and open its connection eagerly. Per-call file-bound
+        # synthesizers reuse the same speech_config and benefit from the
+        # already-warm endpoint.
+        self._warm_synth: Optional[speechsdk.SpeechSynthesizer] = None
+        self._warm_connection = None
+        try:
+            self._warm_synth = speechsdk.SpeechSynthesizer(
+                speech_config=self._speech_config,
+                audio_config=None,
+            )
+            from azure.cognitiveservices.speech.connection import Connection
+            self._warm_connection = Connection.from_speech_synthesizer(self._warm_synth)
+            self._warm_connection.open(True)
+        except Exception as e:
+            print(f"[TTS] connection prewarm skipped: {e}")
 
     def update_mood(self, energy: float, valence: float) -> None:
         """Update the mood state used for SSML prosody modulation."""
@@ -56,40 +85,22 @@ class TTS:
         Used by the streaming pipeline: the LLM generates sentences one at a
         time, each is synthesized to a file, and a playback worker plays them
         back-to-back so audio starts before the full response is ready.
+
+        Delegates to the shared ``audio.azure_tts`` helper (same synthesis
+        path as Discord) so the two surfaces can't drift apart.
         """
-        text = (text or "").strip()
-        if not text:
-            return None
         try:
-            _TTS_WAV_DIR.mkdir(parents=True, exist_ok=True)
-            filename = f"tts_{int(time.time() * 1000)}_{threading.current_thread().ident}.wav"
-            out_path = _TTS_WAV_DIR / filename
-            audio_config = speechsdk.audio.AudioOutputConfig(filename=str(out_path))
-            synth = speechsdk.SpeechSynthesizer(
-                speech_config=self._speech_config,
-                audio_config=audio_config,
-            )
-            if tone_name:
-                try:
-                    from audio.ssml import wrap_ssml_enhanced
-                    from runtime.conversation_manager import EmotionalTone
-                    tone = getattr(EmotionalTone, tone_name, None)
-                    if tone is not None:
-                        ssml = wrap_ssml_enhanced(
-                            text, tone, self.voice,
-                            mood_energy=getattr(self, '_mood_energy', 0.5),
-                            mood_valence=getattr(self, '_mood_valence', 0.0),
-                        )
-                        result = synth.speak_ssml_async(ssml).get()
-                    else:
-                        result = synth.speak_text_async(text).get()
-                except Exception:
-                    result = synth.speak_text_async(text).get()
-            else:
-                result = synth.speak_text_async(text).get()
-            if result.reason != speechsdk.ResultReason.SynthesizingAudioCompleted:
-                return None
-            return str(out_path)
+            from audio.azure_tts import synthesize_to_wav_file
+            with self._file_lock:
+                return synthesize_to_wav_file(
+                    self._speech_config,
+                    text,
+                    _TTS_WAV_DIR,
+                    voice=self.voice,
+                    tone=tone_name,
+                    mood_energy=self._mood_energy,
+                    mood_valence=self._mood_valence,
+                )
         except Exception as e:
             print(f"[TTS] synthesize_to_file error: {e}")
             return None

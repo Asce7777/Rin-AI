@@ -29,6 +29,7 @@ from config import (
     RAG_RECENCY_WEIGHT,
     RAG_TOP_K,
     RAG_ASYNC_UPSERT,
+    RAG_RECENT_FALLBACK,
     IDENTITY_MAP_PATH,
 )
 
@@ -59,7 +60,8 @@ CREATE TABLE IF NOT EXISTS mood_state (
     valence REAL DEFAULT 0.0,
     energy REAL DEFAULT 0.5,
     last_updated REAL DEFAULT 0.0,
-    interaction_count INTEGER DEFAULT 0
+    interaction_count INTEGER DEFAULT 0,
+    reason TEXT DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS relationships (
@@ -72,31 +74,12 @@ CREATE TABLE IF NOT EXISTS relationships (
     dominant_tone TEXT DEFAULT 'neutral'
 );
 
-CREATE TABLE IF NOT EXISTS voice_profiles (
-    user_id TEXT PRIMARY KEY,
-    name TEXT NOT NULL,
-    embedding BLOB NOT NULL,
-    created_at REAL NOT NULL,
-    last_seen_at REAL NOT NULL,
-    calib_mean REAL,
-    calib_std REAL,
-    calib_count INTEGER DEFAULT 0
-);
-
-CREATE TABLE IF NOT EXISTS voice_embeddings (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id TEXT NOT NULL REFERENCES voice_profiles(user_id) ON DELETE CASCADE,
-    embedding BLOB NOT NULL,
-    added_at REAL NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_voice_emb_user ON voice_embeddings(user_id);
-
-CREATE TABLE IF NOT EXISTS identity_aliases (
-    alias TEXT PRIMARY KEY,
-    canonical_id TEXT NOT NULL,
-    created_at REAL NOT NULL DEFAULT 0.0
-);
-CREATE INDEX IF NOT EXISTS idx_identity_canonical ON identity_aliases(canonical_id);
+-- NOTE (audit REF-5): voice_profiles + voice_embeddings are owned by
+-- ``voice/store.py`` (VoiceProfileStore._ensure_tables), and
+-- identity_aliases is owned by ``runtime/identity.py``
+-- (IdentityMap._ensure_tables). They share this SQLite file but their
+-- DDL lives with the module that reads/writes them, so the duplicate
+-- declarations were deleted from this schema.
 """
 
 
@@ -115,22 +98,57 @@ class MemoryStoreSQLite:
         self._conn.executescript(_SCHEMA_SQL)
         self._conn.commit()
 
+        # RAG embedder is loaded lazily. Instantiating it pulls in
+        # sentence-transformers + chromadb which takes ~15-20s on cold start;
+        # doing that eagerly here would block main.py / discord_bot.py startup.
+        # Instead we defer until first use (query or upsert), and prewarm it in
+        # a background thread so it's usually ready by the time the first turn
+        # happens.
         self._embedder: Optional[MemoryEmbedder] = None
         self._embed_executor: Optional[ThreadPoolExecutor] = None
         self._embed_lock: Optional[threading.Lock] = None
+        self._embedder_init_lock = threading.Lock()
+        self._embedder_init_failed = False
         if RAG_ENABLED:
+            if RAG_ASYNC_UPSERT:
+                self._embed_executor = ThreadPoolExecutor(max_workers=1)
+            threading.Thread(
+                target=self._ensure_embedder,
+                kwargs={"warmup": True},
+                daemon=True,
+                name="memory-embedder-prewarm",
+            ).start()
+
+    def _ensure_embedder(self, *, warmup: bool = False) -> Optional[MemoryEmbedder]:
+        """Load the RAG embedder on first use (or prewarm in the background).
+
+        Returns None if RAG is disabled or the load has previously failed, so
+        call sites can early-return without additional guards.
+        """
+        if not RAG_ENABLED or self._embedder_init_failed:
+            return None
+        if self._embedder is not None:
+            return self._embedder
+        with self._embedder_init_lock:
+            if self._embedder is not None:
+                return self._embedder
+            if self._embedder_init_failed:
+                return None
             try:
-                self._embedder = MemoryEmbedder(
+                emb = MemoryEmbedder(
                     model_name=RAG_EMBED_MODEL,
                     chroma_dir=RAG_CHROMA_DIR,
                 )
-                self._embed_lock = threading.Lock()
-                if RAG_ASYNC_UPSERT:
-                    self._embed_executor = ThreadPoolExecutor(max_workers=1)
-            except Exception:
-                self._embedder = None
-                self._embed_executor = None
-                self._embed_lock = None
+            except Exception as e:
+                self._embedder_init_failed = True
+                if not warmup:
+                    print(f"[MEMORY] RAG embedder unavailable: {e}")
+                return None
+            self._embed_lock = threading.Lock()
+            self._embedder = emb
+            if warmup:
+                print("[MEMORY] RAG embedder ready (prewarmed).")
+            return self._embedder
 
     # ------------------------------------------------------------------
     # Internal helpers
@@ -166,7 +184,7 @@ class MemoryStoreSQLite:
             self._conn.commit()
 
     def _rag_upsert(self, obj: Dict[str, Any], user_id: str, mtype: str, key: str) -> None:
-        if not self._embedder:
+        if not RAG_ENABLED or self._embedder_init_failed:
             return
         meta = obj.get("meta") or {}
         status = meta.get("status") if isinstance(meta, dict) else None
@@ -176,14 +194,17 @@ class MemoryStoreSQLite:
         text = build_embedding_text(obj)
 
         def task():
+            emb = self._ensure_embedder()
+            if emb is None:
+                return
             try:
                 if self._embed_lock:
                     with self._embed_lock:
-                        self._embedder.upsert(memory_id=mid, text=text, metadata={"user_id": user_id, "mtype": mtype, "key": key})
+                        emb.upsert(memory_id=mid, text=text, metadata={"user_id": user_id, "mtype": mtype, "key": key})
                 else:
-                    self._embedder.upsert(memory_id=mid, text=text, metadata={"user_id": user_id, "mtype": mtype, "key": key})
-            except Exception:
-                pass
+                    emb.upsert(memory_id=mid, text=text, metadata={"user_id": user_id, "mtype": mtype, "key": key})
+            except Exception as e:
+                print(f"[RAG] upsert failed user={user_id} mtype={mtype} key={key}: {e}")
 
         if self._embed_executor:
             self._embed_executor.submit(task)
@@ -191,18 +212,21 @@ class MemoryStoreSQLite:
             task()
 
     def _rag_delete(self, memory_id: str) -> None:
-        if not self._embedder:
+        if not RAG_ENABLED or self._embedder_init_failed:
             return
 
         def task():
+            emb = self._ensure_embedder()
+            if emb is None:
+                return
             try:
                 if self._embed_lock:
                     with self._embed_lock:
-                        self._embedder.delete(memory_id=memory_id)
+                        emb.delete(memory_id=memory_id)
                 else:
-                    self._embedder.delete(memory_id=memory_id)
-            except Exception:
-                pass
+                    emb.delete(memory_id=memory_id)
+            except Exception as e:
+                print(f"[RAG] delete failed memory_id={memory_id}: {e}")
 
         if self._embed_executor:
             self._embed_executor.submit(task)
@@ -402,7 +426,7 @@ class MemoryStoreSQLite:
             self._conn.commit()
 
         mid = d["memory_id"]
-        if self._embedder:
+        if RAG_ENABLED and not self._embedder_init_failed:
             if status == "confirmed":
                 obj = self._row_to_dict(
                     self._exec("SELECT * FROM memories WHERE memory_id=?", (mid,)).fetchone()
@@ -436,22 +460,40 @@ class MemoryStoreSQLite:
         self, user_id: str, query: str, *,
         top_k: Optional[int] = None, min_score: Optional[float] = None,
     ) -> List[Dict[str, Any]]:
-        if not self._embedder or not query.strip():
+        if not query.strip():
+            return []
+        emb = self._ensure_embedder()
+        if emb is None:
             return []
         top_k = top_k if top_k is not None else RAG_TOP_K
         min_score = min_score if min_score is not None else RAG_MIN_SCORE
         if self._embed_lock:
             with self._embed_lock:
-                hits = self._embedder.query(query_text=query, user_id=user_id, top_k=max(1, top_k * 2))
+                hits = emb.query(query_text=query, user_id=user_id, top_k=max(1, top_k * 2))
         else:
-            hits = self._embedder.query(query_text=query, user_id=user_id, top_k=max(1, top_k * 2))
+            hits = emb.query(query_text=query, user_id=user_id, top_k=max(1, top_k * 2))
 
         now = time.time()
         results: List[Dict[str, Any]] = []
         if RAG_DEBUG:
             print(f"[RAG] query='{query}' raw_scores={[(h.score, h.metadata.get('key','')) for h in hits[:10]]}")
+        if not hits:
+            return results
+        # Batch the SQLite fetch into a single IN-list query so we don't pay
+        # one round trip per hit (audit LAT-5). Order is preserved by the
+        # ``hits`` loop below using a memory_id -> row dict.
+        hit_ids = [h.memory_id for h in hits]
+        placeholders = ",".join("?" * len(hit_ids))
+        try:
+            rows = self._exec(
+                f"SELECT * FROM memories WHERE memory_id IN ({placeholders})",
+                tuple(hit_ids),
+            ).fetchall()
+        except Exception:
+            rows = []
+        rows_by_id = {row["memory_id"]: row for row in rows}
         for hit in hits:
-            row = self._exec("SELECT * FROM memories WHERE memory_id=?", (hit.memory_id,)).fetchone()
+            row = rows_by_id.get(hit.memory_id)
             if not row:
                 continue
             d = self._row_to_dict(row)
@@ -642,8 +684,19 @@ class MemoryStoreSQLite:
         self, user_id: str, max_items: int, *,
         semantic_items: Optional[List[Dict[str, Any]]] = None,
     ) -> str:
-        recent = self.query_recent(user_id, max_items=max_items * 3)
-        items = list(semantic_items or []) + recent
+        # When RAG is on, trust the semantic ranker. Mixing in
+        # ``query_recent`` (ordered by ``last_seen_at DESC``) caused
+        # unrelated-but-recent facts like ``dog_name`` to be pinned in
+        # the prompt for hours after a single mention, leading to spam
+        # like Rin volunteering "Ellie still likes pretzels" mid-sushi
+        # conversation. Set RIN_RAG_RECENT_FALLBACK=1 to restore the
+        # legacy merge behavior.
+        use_recent = (not RAG_ENABLED) or RAG_RECENT_FALLBACK or semantic_items is None
+        if use_recent:
+            recent = self.query_recent(user_id, max_items=max_items * 3)
+            items = list(semantic_items or []) + recent
+        else:
+            items = list(semantic_items or [])
         if not items:
             return ""
         confirmed: List[Dict[str, Any]] = []
@@ -661,7 +714,10 @@ class MemoryStoreSQLite:
         confirmed = confirmed[:max_items]
         if not confirmed:
             return ""
-        lines = ["MEMORY (trusted user facts/preferences):"]
+        lines = [
+            "BACKGROUND FACTS (reference only if directly relevant to the current turn; "
+            "do not proactively bring these up):",
+        ]
         for it in confirmed:
             lines.append(
                 f"- [{it.get('mtype','note')}] {it.get('key','')}: {it.get('value','')} (conf={float(it.get('confidence',0.0)):.2f})"
@@ -682,6 +738,7 @@ class MemoryStoreSQLite:
         where = " AND ".join(conditions)
         with self._lock:
             now = time.time()
+            rows_before = self._conn.execute("SELECT COUNT(*) FROM memories WHERE user_id=?", (user_id,)).fetchone()[0]
             rows = self._conn.execute(f"SELECT * FROM memories WHERE {where}", tuple(params)).fetchall()
             keep_ids = []
             for row in rows:
@@ -689,11 +746,26 @@ class MemoryStoreSQLite:
                 if self._is_expired(d, now):
                     continue
                 keep_ids.append(d["memory_id"])
-            self._conn.execute(
-                f"DELETE FROM memories WHERE user_id=? AND memory_id NOT IN ({','.join('?' * len(keep_ids))})",
-                (user_id, *keep_ids),
-            ) if keep_ids else self._conn.execute("DELETE FROM memories WHERE user_id=?", (user_id,))
+            # Always reapply the SELECT's WHERE clause to the DELETE — see audit
+            # BUG-7. The previous else-branch fallback ran an unfiltered DELETE
+            # for the entire user, wiping (e.g.) soft-deleted rows even when
+            # ``keep_deleted=True`` excluded them from vacuuming.
+            if keep_ids:
+                self._conn.execute(
+                    f"DELETE FROM memories WHERE {where} AND memory_id NOT IN ({','.join('?' * len(keep_ids))})",
+                    (*params, *keep_ids),
+                )
+            else:
+                self._conn.execute(f"DELETE FROM memories WHERE {where}", tuple(params))
             self._conn.commit()
+
+        # If vacuum actually deleted anything, rebuild the RAG index so
+        # embeddings don't point at rows that no longer exist.
+        if rows_before != len(keep_ids):
+            try:
+                self.rebuild_rag_index(user_id)
+            except Exception as e:
+                print(f"[RAG] rebuild after vacuum failed user={user_id}: {e}")
         return len(keep_ids)
 
     def vacuum_all(self, *, keep_deleted: bool = False, keep_provisional: bool = True) -> int:
@@ -708,7 +780,8 @@ class MemoryStoreSQLite:
     # ------------------------------------------------------------------
 
     def get_rag_index_state(self, user_id: str) -> Dict[str, Any]:
-        if not self._embedder:
+        emb = self._ensure_embedder()
+        if emb is None:
             return {"summary": "RAG embedder is not available."}
         rows = self._exec("SELECT status, COUNT(*) as cnt FROM memories WHERE user_id=? GROUP BY status", (user_id,)).fetchall()
         total = sum(r["cnt"] for r in rows)
@@ -716,26 +789,55 @@ class MemoryStoreSQLite:
         confirmed = status_counts.get("confirmed", 0)
         provisional = status_counts.get("provisional", 0)
         deleted = status_counts.get("deleted", 0)
-        indexed = self._embedder.count(user_id=user_id) if self._embedder else 0
+        indexed = emb.count(user_id=user_id)
         summary = f"Memories: {total} total, {confirmed} confirmed, {provisional} provisional, {deleted} deleted, {indexed} indexed."
         return {"summary": summary, "detail": summary}
 
     def rebuild_rag_index(self, user_id: str) -> Tuple[bool, int]:
-        if not self._embedder:
+        emb = self._ensure_embedder()
+        if emb is None:
             return (False, 0)
         try:
             if self._embed_lock:
                 with self._embed_lock:
-                    self._embedder.delete_by_user(user_id=user_id)
+                    emb.delete_by_user(user_id=user_id)
             else:
-                self._embedder.delete_by_user(user_id=user_id)
-        except Exception:
-            pass
+                emb.delete_by_user(user_id=user_id)
+        except Exception as e:
+            # Continue anyway: upserts overwrite matching ids, but rows
+            # deleted from SQLite may linger in the vector index, so
+            # surface the failure instead of hiding it.
+            print(f"[RAG] rebuild: failed to clear index for {user_id}: {e}")
         rows = self._exec(
             "SELECT * FROM memories WHERE user_id=? AND status='confirmed'",
             (user_id,),
         ).fetchall()
+
+        # Batched encode + upsert (audit LAT-9). Previously this loop did
+        # ``embed_texts([text])`` per row, paying full sentence-transformers
+        # tokenizer overhead N times. Batches of 64 are a good middle
+        # ground for CPU/GPU memory and latency.
+        BATCH_SIZE = 64
+        ids_buf: List[str] = []
+        texts_buf: List[str] = []
+        metas_buf: List[Dict[str, Any]] = []
         count = 0
+
+        def _flush() -> int:
+            nonlocal ids_buf, texts_buf, metas_buf
+            if not ids_buf:
+                return 0
+            n = len(ids_buf)
+            if self._embed_lock:
+                with self._embed_lock:
+                    emb.upsert_many(memory_ids=ids_buf, texts=texts_buf, metadatas=metas_buf)
+            else:
+                emb.upsert_many(memory_ids=ids_buf, texts=texts_buf, metadatas=metas_buf)
+            ids_buf = []
+            texts_buf = []
+            metas_buf = []
+            return n
+
         for row in rows:
             d = self._row_to_dict(row)
             mtype = d.get("mtype", "")
@@ -744,24 +846,31 @@ class MemoryStoreSQLite:
             text = build_embedding_text(d)
             if not text:
                 continue
-            if self._embed_lock:
-                with self._embed_lock:
-                    self._embedder.upsert(memory_id=mid, text=text, metadata={"user_id": user_id, "mtype": mtype, "key": key})
-            else:
-                self._embedder.upsert(memory_id=mid, text=text, metadata={"user_id": user_id, "mtype": mtype, "key": key})
-            count += 1
+            ids_buf.append(mid)
+            texts_buf.append(text)
+            metas_buf.append({"user_id": user_id, "mtype": mtype, "key": key})
+            if len(ids_buf) >= BATCH_SIZE:
+                count += _flush()
+        count += _flush()
         return (True, count)
 
     # ------------------------------------------------------------------
-    # Compatibility stubs (for methods used in discord_bot.py)
+    # Compatibility / migration helpers
     # ------------------------------------------------------------------
 
-    def load_index(self, user_id: str) -> None:
-        """No-op for SQLite (index is the DB itself)."""
-        pass
+    # NOTE: ``load_index`` (no-op for SQLite) was removed — see audit §4.
+    # ``repair_legacy_filenames`` / ``repair_legacy_filenames_debug``
+    # (which always returned 0 / empty) were also removed; their Discord
+    # admin commands and CLI call sites are gone.
 
     def merge_user_files(self, from_user_id: str, to_user_id: str, *, keep_source: bool = True) -> bool:
-        """Merge memories from one user to another."""
+        """Merge memories from one user to another.
+
+        After the SQL merge the RAG index is rebuilt for the target user so
+        that semantic search over `to_user_id` sees the newly migrated rows.
+        The source user's RAG index is left alone when `keep_source` is
+        true, and cleared + rebuilt empty otherwise.
+        """
         with self._lock:
             rows = self._conn.execute("SELECT * FROM memories WHERE user_id=?", (from_user_id,)).fetchall()
             for row in rows:
@@ -784,13 +893,14 @@ class MemoryStoreSQLite:
             if not keep_source:
                 self._conn.execute("DELETE FROM memories WHERE user_id=?", (from_user_id,))
             self._conn.commit()
+
+        try:
+            self.rebuild_rag_index(to_user_id)
+            if not keep_source:
+                self.rebuild_rag_index(from_user_id)
+        except Exception as e:
+            print(f"[RAG] rebuild after merge failed from={from_user_id} to={to_user_id}: {e}")
         return True
-
-    def repair_legacy_filenames(self) -> int:
-        return 0
-
-    def repair_legacy_filenames_debug(self) -> tuple:
-        return (0, 0, 0, [])
 
     # ------------------------------------------------------------------
     # JSONL migration

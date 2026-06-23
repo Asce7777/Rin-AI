@@ -1,6 +1,7 @@
 # main.py
+from __future__ import annotations
+
 import os
-import atexit
 from datetime import datetime
 from pathlib import Path
 
@@ -14,11 +15,34 @@ from enum import Enum, auto
 
 import numpy as np
 import sounddevice as sd
-import webrtcvad
-from openwakeword.model import Model as OWWModel
 
-from dotenv import load_dotenv
-load_dotenv()
+try:
+    import webrtcvad
+except ImportError as _e:
+    raise ImportError(
+        "webrtcvad is required for voice activity detection but is not installed.\n"
+        "Install project dependencies with:\n"
+        "    pip install -r requirements.txt\n"
+        "(On Windows, if webrtcvad fails to build from source, use "
+        "`pip install webrtcvad-wheels`.)"
+    ) from _e
+
+try:
+    from openwakeword.model import Model as OWWModel
+except ImportError as _e:
+    raise ImportError(
+        "openwakeword is required for wake-word detection but is not installed.\n"
+        "Install project dependencies with:\n"
+        "    pip install -r requirements.txt"
+    ) from _e
+
+try:
+    from dotenv import load_dotenv  # type: ignore
+    load_dotenv()
+except ImportError:
+    # python-dotenv is optional; if it's missing we just rely on the
+    # ambient environment (and PyInstaller-style bundles that have no .env).
+    pass
 
 from config import (
     SAMPLE_RATE, FRAME_MS, FRAME_SAMPLES,
@@ -36,21 +60,23 @@ from config import (
     LOCAL_WHISPER_MODEL_SIZE, LOCAL_WHISPER_LANGUAGE, LOCAL_WHISPER_DEVICE, LOCAL_WHISPER_COMPUTE_TYPE,
     LOCAL_WHISPER_BEAM_SIZE, LOCAL_WHISPER_VAD_FILTER, LOCAL_WHISPER_CONDITION_ON_PREV, LOCAL_WHISPER_TEMPERATURE,
     LOCAL_WHISPER_CPU_FALLBACK, LOCAL_WHISPER_CPU_FALLBACK_COMPUTE, LOCAL_WHISPER_CPU_FALLBACK_MIN_SECONDS,
+    STT_HALLUCINATION_FILTER,
     OPENAI_REALTIME_STT_MODEL, OPENAI_REALTIME_TIMEOUT_S,
     DEFAULT_CHAT_MODE,
     BARGE_RMS_THRESHOLD, BARGE_HOLD_FRAMES,
-    ROUTER_LOCAL_MAX_CHARS, ROUTER_FORCE_OPENAI_WORDS,
-    OPENAI_CHAT_MODEL, OPENAI_STORE,
-    OLLAMA_HOST, OLLAMA_AUTO_START, OLLAMA_AUTO_PULL, OLLAMA_KEEP_ALIVE, OLLAMA_NUM_CTX, OLLAMA_TEMPERATURE, OLLAMA_REPEAT_PENALTY, LOCAL_MODEL_NAME, LOCAL_VISION_MODEL,
-    OLLAMA_WARMUP, OLLAMA_IDLE_UNLOAD_SECONDS,
+    OPENAI_CHAT_MODEL,
+    OLLAMA_HOST, OLLAMA_AUTO_START, OLLAMA_AUTO_PULL, OLLAMA_KEEP_ALIVE, OLLAMA_NUM_CTX, LOCAL_MODEL_NAME, LOCAL_VISION_MODEL,
+    OLLAMA_WARMUP, OLLAMA_WARMUP_ON_START, OLLAMA_IDLE_UNLOAD_SECONDS,
     BRAIN_FALLBACK_TO_CLOUD, PRINT_ROUTER_DEBUG,
     MEMORY_ENABLED, MEMORY_DB_DIR, MEMORY_BACKEND, MEMORY_SQLITE_PATH,
     DEFAULT_USER_ID,
     MEMORY_READ_ENABLED, MEMORY_WRITE_ENABLED,
-    TOOLS_ENABLED, TOOLS_AUDIT_DIR, TOOLS_ALLOW_DELETE,
-    TOOLS_RATE_LIMIT_PER_MIN, TOOLS_MIN_VOICE_SCORE,
+    TOOLS_ENABLED, TOOLS_AUDIT_DIR,
+    TOOLS_MIN_VOICE_SCORE,
     VOICE_ID_ENABLED, VOICE_DB_DIR, VOICE_MATCH_THRESHOLD, VOICE_MIN_SECONDS,
     VOICE_ENROLL_MIN_SECONDS, VOICE_ENROLL_PHRASES,
+    VOICE_VERIFY_MIN_SECONDS, VOICE_VERIFY_MAX_RETRIES,
+    VOICE_MATCH_STICKY_SECONDS,
     BARGE_IN_MIN_VOICE_SCORE, VOICE_EMB_HISTORY, VOICE_EMB_UPDATE_MIN_SCORE,
     VOICE_UNKNOWN_CONFIRM_COUNT, VOICE_EMBED_BACKEND, VOICE_EMBED_MODEL, VOICE_EMBED_DEVICE,
     VOICE_DB_CLEAR_ON_START,
@@ -58,14 +84,13 @@ from config import (
     VOICE_MATCH_THRESHOLD_MAX, VOICE_MATCH_THRESHOLD_MAX_ECAPA,
     VOICE_MATCH_THRESHOLD_GUARD, VOICE_MATCH_THRESHOLD_GUARD_ECAPA,
     VOICE_CALIB_SIGMA,
-    LOG_RETENTION_DAYS, LOG_MAX_FILES, MEMORY_VACUUM_ON_START, VOICE_VACUUM_ON_START,
-    LOG_ARCHIVE_ENABLED, LOG_ARCHIVE_DIR,
-    TOOL_COOLDOWN_HEAVY_SECONDS,
+    MEMORY_VACUUM_ON_START, VOICE_VACUUM_ON_START,
     AGC_ENABLED, AGC_TARGET_RMS, AGC_ADAPT_RATE,
-    VAD_ADAPTIVE_ENABLED, VAD_BG_WINDOW, VAD_BG_MULTIPLIER,
+    VAD_ADAPTIVE_ENABLED, VAD_BG_WINDOW, VAD_BG_MULTIPLIER, VAD_BG_RMS_MAX,
     IDENTITY_MAP_PATH,
     CONVERSATION_NUDGE_SILENCE_SEC,
     CONVERSATION_NUDGE_COOLDOWN_SEC,
+    CONVERSATION_CONTINUE_SILENCE_SEC,
     BACKCHANNEL_CONFIDENCE_THRESHOLD,
     ENABLE_SPEECH_EFFECTS,
 )
@@ -74,31 +99,33 @@ from local_stt_faster_whisper import FasterWhisperSTT
 from realtime_stream_stt import RealtimeSTTStreamer
 from tts_backend import TTS
 
-from memory import MemoryStore, get_memory_store
+from memory import get_memory_store
 from nlu.parser import normalize_text, nlu_parse
 from contracts import RuntimeState, NLUResult, new_trace_id
 from runtime.text_utils import is_affirmation as _is_affirmation, is_negation as _is_negation
 
-from brains.orchestrator import BrainKnobs, build_brain_callers
+from brains.orchestrator import build_brain_callers
+from brains.bootstrap import build_brain_knobs_from_config
 from runtime.streaming_tts import StreamingSentenceCallback, StreamingTTSConfig
 from audio.playback import start_playback_worker, SENTINEL_DONE
-from brains.local_brain import OllamaConfig, unload_model
+from brains.local_brain import OllamaConfig
 from voice import VoiceRecognizer, VoiceProfileStore, VoiceProfile
-from tools import (
-    ToolAuditLogger,
-    ToolExecutor,
-    build_default_registry,
-    ToolPermissions,
-    default_permissions,
-)
+from voice.thresholds import voice_threshold, calibrated_threshold
+from tools import ToolExecutor
+from tools.bootstrap import build_tool_executor
 from runtime.text_turn import process_text_turn, TurnResult
-from runtime.identity import IdentityMap
+from runtime.identity import IdentityMap, is_protected_user
+from runtime.voice_identity import (
+    apply_voice_match_to_state,
+    compute_acceptance_thresholds,
+    should_accept_voice_match,
+)
 from runtime import session_log
-from runtime.session_log import _cleanup_logs
 from runtime.session import add_turn_to_history as session_add_turn_to_history
 from runtime.conversation_manager import (
     ConversationContext,
     decide_interjection,
+    generate_continue_topic_line,
     should_use_backchannel,
     is_rin_question,
 )
@@ -113,21 +140,6 @@ _conversation_context_by_user: Dict[str, ConversationContext] = {}
 
 def _touch_ollama_activity() -> None:
     _ollama_coord.touch()
-# Ensure Ollama model is unloaded on exit (CLI only)
-def _unload_ollama_on_exit() -> None:
-    if not _ollama_coord.model_loaded:
-        return
-    for model_name in (LOCAL_MODEL_NAME, LOCAL_VISION_MODEL):
-        cfg = OllamaConfig(
-            host=OLLAMA_HOST,
-            model=model_name,
-            auto_start=False,
-            auto_pull=False,
-            keep_alive=OLLAMA_KEEP_ALIVE or None,
-            num_ctx=OLLAMA_NUM_CTX,
-        )
-        unload_model(cfg)
-    _ollama_coord.mark_unloaded()
 
 
 # =========================
@@ -274,6 +286,9 @@ def make_local_stt() -> STTBackend:
         condition_on_previous_text=LOCAL_WHISPER_CONDITION_ON_PREV,
         temperature=LOCAL_WHISPER_TEMPERATURE,
         sample_rate=SAMPLE_RATE,
+        # Wire RIN_STT_HALLUCINATION_FILTER through to CLI Whisper (Discord
+        # already passes this; CLI silently dropped it) — see audit LAT-11.
+        enable_hallucination_filter=STT_HALLUCINATION_FILTER,
         fallback_to_cpu=LOCAL_WHISPER_CPU_FALLBACK,
         fallback_compute_type=LOCAL_WHISPER_CPU_FALLBACK_COMPUTE,
         fallback_min_seconds=LOCAL_WHISPER_CPU_FALLBACK_MIN_SECONDS,
@@ -292,31 +307,22 @@ def make_cloud_realtime_stt() -> STTBackend:
     return stt
 
 
-def _stt_mode_label(mode: str) -> str:
-    return "LOCAL (Whisper)" if mode == "local" else "CLOUD (OpenAI Realtime)"
+# Audit REF-4: ``_stt_mode_label`` was duplicated in main.py and
+# runtime/text_utils.py — delegate to the canonical version.
+from runtime.text_utils import stt_mode_label as _stt_mode_label  # noqa: E402
 
 
-def _extract_name(text: str) -> str:
-    s = normalize_text(text)
-    if not s:
-        return ""
-    s = re.sub(r"^(this is|it's|it is|i am|im|i'm|my name is|name is)\s+", "", s, flags=re.IGNORECASE)
-    s = re.sub(r"^(still|just)\s+", "", s, flags=re.IGNORECASE)
-    parts = re.split(r"\b(?:but|and|please|thanks|thank you|kindly)\b", s, maxsplit=1, flags=re.IGNORECASE)
-    s = parts[0]
-    s = re.sub(r"[^a-zA-Z0-9'\- ]+", "", s)
-    s = re.sub(r"\s+", " ", s).strip()
-    return s
+# Audit REF-3 follow-up: ``extract_name`` and the ``capture_phrase``
+# step now live in ``runtime.voice_enroll`` so the Discord router and
+# the CLI loop share them.
+from runtime.voice_enroll import (  # noqa: E402
+    extract_name as _extract_name,
+    start_capture as _start_capture,
+    step_capture_phrase as _step_capture_phrase,
+)
 
 
-def _average_embeddings(embs: List[np.ndarray]) -> Optional[np.ndarray]:
-    items = [e for e in embs if isinstance(e, np.ndarray) and e.size > 0]
-    if not items:
-        return None
-    try:
-        return np.mean(np.stack(items), axis=0)
-    except Exception:
-        return items[0]
+from voice.ops import average_embeddings as _average_embeddings  # noqa: E402
 
 
 # =========================
@@ -348,6 +354,11 @@ def capture_one_turn(
     last_rms_print_t = 0.0
     rms_print_period = 1.0 / max(1.0, RMS_PRINT_HZ)
 
+    # Audit §5: only retain raw frames when something downstream actually
+    # consumes them (voice ID embed, or debug WAV dump on empty STT). This
+    # used to .copy() every frame regardless, which doubled RAM usage on
+    # long turns and was wasted work for the (common) wake-mic-only setup.
+    _need_capture = VOICE_ID_ENABLED or STT_DEBUG_SAVE_WAV
     captured_frames: List[np.ndarray] = []
     agc_gain = 1.0
     bg_rms = float(START_RMS_THRESHOLD)
@@ -372,12 +383,22 @@ def capture_one_turn(
                 should_track_bg = True
             elif rms < bg_rms * 1.2:
                 should_track_bg = True
+            # Drop frames that look like loud foreground noise (e.g. TTS
+            # speaker bleed) instead of feeding them into the background
+            # estimate. Without this guard the median-of-50 climbs every
+            # time Rin speaks and never recovers within the same listening
+            # window, eventually raising start_thresh past the user's
+            # natural voice level.
+            if should_track_bg and VAD_BG_RMS_MAX > 0 and bg_sample > VAD_BG_RMS_MAX:
+                should_track_bg = False
             if should_track_bg:
                 bg_rms_samples.append(bg_sample)
                 if len(bg_rms_samples) > max(1, VAD_BG_WINDOW):
                     bg_rms_samples.pop(0)
                 if len(bg_rms_samples) >= 5:
                     bg_rms = float(np.percentile(bg_rms_samples, 50))
+                    if VAD_BG_RMS_MAX > 0:
+                        bg_rms = min(bg_rms, float(VAD_BG_RMS_MAX))
         start_thresh = START_RMS_THRESHOLD
         end_thresh = END_RMS_SILENCE
         if VAD_ADAPTIVE_ENABLED and bg_rms_samples:
@@ -403,7 +424,11 @@ def capture_one_turn(
             return
 
         stt.append_frame_16k(frame_int16)
-        captured_frames.append(frame_int16.copy())
+        if _need_capture:
+            # The .copy() is required because sounddevice reuses the
+            # underlying numpy buffer between callbacks; without it,
+            # captured_frames would race with the next read.
+            captured_frames.append(frame_int16.copy())
         any_audio_sent = True
         total_turn_frames += 1
 
@@ -427,12 +452,25 @@ def capture_one_turn(
             or (total_turn_frames >= MIN_TURN_FRAMES and silence_run >= END_SILENCE_FRAMES)
         ):
             ux["turn_end_perf"] = time.perf_counter()
-            print("\n--- TURN END (silence/EOT) ---")
+            # Per-turn VAD diagnostics — see audit LAT-10. Adaptive VAD can
+            # let a noisy room raise end_thresh and delay turn-end; logging
+            # these here makes such regressions visible without changing
+            # behavior.
+            print(
+                "\n--- TURN END (silence/EOT) "
+                f"start_thresh={start_thresh:.0f} end_thresh={end_thresh:.0f} "
+                f"bg_rms={bg_rms:.0f} silence_run={silence_run} "
+                f"eot_consec={eot_consecutive} ---"
+            )
             raise sd.CallbackStop()
 
         if turn_start_time and (time.time() - turn_start_time) > MAX_TURN_SECONDS:
             ux["turn_end_perf"] = time.perf_counter()
-            print("\n--- TURN END (max duration) ---")
+            print(
+                "\n--- TURN END (max duration) "
+                f"start_thresh={start_thresh:.0f} end_thresh={end_thresh:.0f} "
+                f"bg_rms={bg_rms:.0f} ---"
+            )
             raise sd.CallbackStop()
 
     def callback(indata, frames, time_info, status):
@@ -593,6 +631,9 @@ def speak_with_barge_in(tts: TTS, text: str, ux: Dict[str, Any], *, allow_barge_
     def on_barge_in_speaking():
         print("\n⚡ BARGE-IN — stopping TTS")
         stop_evt.set()
+        # Flag the interruption so the next turn's prompt can acknowledge
+        # being cut off (main loop pops this into state.was_interrupted).
+        ux["interrupted"] = True
         if hasattr(tts, "stop"):
             try:
                 tts.stop()
@@ -616,6 +657,10 @@ def speak_with_barge_in(tts: TTS, text: str, ux: Dict[str, Any], *, allow_barge_
 
 
 from runtime.backchannel import backchannel_reply as _backchannel_reply
+from runtime.audio_cleanup import (
+    cleanup_pid_tts_dirs as _cleanup_pid_tts_dirs,
+    _pid_is_alive,  # noqa: F401 — re-exported for callers that grew to depend on it
+)
 
 
 # =========================
@@ -625,21 +670,24 @@ def main():
     print("Rin PoC V3 — Final fixes applied")
     print(f"Start mode: {START_MODE}")
 
-    # Clean up stale TTS wav files from previous sessions
-    _cli_tts = Path("cli_tts")
-    if _cli_tts.is_dir():
-        _stale = list(_cli_tts.glob("tts_*.wav"))
-        if _stale:
-            for f in _stale:
-                try:
-                    f.unlink()
-                except Exception:
-                    pass
-            print(f"[TTS] cleaned up {len(_stale)} stale wav files from cli_tts/")
+    # Clean up stale TTS wav files from previous sessions (audit LAT-12 +
+    # REF-3). The shared helper sweeps the *current* PID's subdir and any
+    # sibling pid_* dirs whose owning process is no longer alive — two CLI
+    # instances launched from the same workspace can't trample each other.
+    _cleanup_pid_tts_dirs(Path("cli_tts"))
 
     log_path = session_log._init_session_log()
     if log_path:
         print(f"[SESSION LOG] Writing to: {log_path}")
+
+    # Run the disk retention sweep once at startup, then schedule a daily
+    # background sweep so a long-running CLI doesn't accumulate stale
+    # screenshots / training conversation snapshots / archived logs.
+    try:
+        from runtime.retention import start_daily_sweep_thread
+        start_daily_sweep_thread()
+    except Exception as exc:
+        print(f"[RETENTION] startup sweep skipped: {exc}")
 
     ux = {"state": UXState.IDLE}
 
@@ -654,7 +702,7 @@ def main():
     )
 
     def _allow_barge_in_for_user(user_id: str) -> bool:
-        if (user_id or "").strip().lower() != "nathan":
+        if not is_protected_user(user_id):
             return False
         if not VOICE_ID_ENABLED:
             return True
@@ -662,40 +710,37 @@ def main():
         return (score is not None) and (score >= BARGE_IN_MIN_VOICE_SCORE)
 
     def _voice_threshold(kind: str) -> float:
-        is_ecapa = bool(voice_recognizer and voice_recognizer.backend_name() == "ecapa")
-        if kind == "match":
-            return VOICE_MATCH_THRESHOLD_ECAPA if is_ecapa else VOICE_MATCH_THRESHOLD
-        if kind == "max":
-            return VOICE_MATCH_THRESHOLD_MAX_ECAPA if is_ecapa else VOICE_MATCH_THRESHOLD_MAX
-        if kind == "guard":
-            return VOICE_MATCH_THRESHOLD_GUARD_ECAPA if is_ecapa else VOICE_MATCH_THRESHOLD_GUARD
-        if kind == "tools":
-            return TOOLS_MIN_VOICE_SCORE_ECAPA if is_ecapa else TOOLS_MIN_VOICE_SCORE
-        raise ValueError("unknown_threshold_kind")
+        return voice_threshold(voice_recognizer, kind)
 
     def _calibrated_threshold(prof: VoiceProfile, *, kind: str) -> float:
-        base = _voice_threshold(kind)
-        if prof.calib_mean is None or prof.calib_std is None:
-            return base
-        if kind == "match":
-            thresh = prof.calib_mean - (VOICE_CALIB_SIGMA * prof.calib_std)
-            return max(base, float(thresh))
-        if kind == "guard":
-            thresh = (prof.calib_mean - (VOICE_CALIB_SIGMA * prof.calib_std)) - 0.05
-            return max(base, float(thresh))
-        if kind == "max":
-            thresh = (prof.calib_mean - (VOICE_CALIB_SIGMA * prof.calib_std)) + 0.05
-            return max(base, float(thresh))
-        return base
+        return calibrated_threshold(prof, kind=kind, recognizer=voice_recognizer)
 
     def _allow_tools_for_user(user_id: str) -> bool:
-        if (user_id or "").strip().lower() != "nathan":
+        if not is_protected_user(user_id):
             return False
         if not VOICE_ID_ENABLED:
             return True
         score = state.recognized_voice_score
         threshold = state.recognized_voice_threshold or _voice_threshold("tools")
-        return (score is not None) and (score >= threshold)
+        if (score is not None) and (score >= threshold):
+            return True
+        # Hysteresis: if we accepted this same user within the sticky
+        # window, treat them as still verified. Without this a single
+        # borderline frame (common at 0.66 against a 0.65 threshold)
+        # blocks tools and forces the "I didn't run a web tool" reply
+        # right after a confident match.
+        try:
+            last_at = float(state.last_voice_match_at or 0.0)
+            last_uid = state.last_voice_match_user_id
+        except AttributeError:
+            return False
+        if (
+            last_uid == user_id
+            and last_at > 0.0
+            and (time.time() - last_at) <= VOICE_MATCH_STICKY_SECONDS
+        ):
+            return True
+        return False
 
     def make_stt(mode: str) -> STTBackend:
         return make_local_stt() if mode == "local" else make_cloud_realtime_stt()
@@ -722,39 +767,31 @@ def main():
     print(f"[WAKEWORD] threshold={WAKEWORD_THRESHOLD} hold={WAKEWORD_HOLD_CHUNKS} chunk={WAKEWORD_CHUNK_SAMPLES}")
     print(f"[WAKEWORD] flush_chunks={WAKEWORD_FLUSH_CHUNKS}")
 
-    brain_knobs = BrainKnobs(
-        force_openai_words=ROUTER_FORCE_OPENAI_WORDS,
-        local_max_chars=ROUTER_LOCAL_MAX_CHARS,
-        ollama_host=OLLAMA_HOST,
-        local_model_name=LOCAL_MODEL_NAME,
-        ollama_auto_start=OLLAMA_AUTO_START,
-        ollama_auto_pull=OLLAMA_AUTO_PULL,
-        ollama_keep_alive=OLLAMA_KEEP_ALIVE or None,
-        ollama_num_ctx=OLLAMA_NUM_CTX,
-        ollama_temperature=OLLAMA_TEMPERATURE,
-        ollama_repeat_penalty=OLLAMA_REPEAT_PENALTY,
-        openai_chat_model=OPENAI_CHAT_MODEL,
-        openai_store=OPENAI_STORE,
-        local_vision_model=LOCAL_VISION_MODEL,
-        fallback_to_cloud=BRAIN_FALLBACK_TO_CLOUD,
-        print_router_debug=PRINT_ROUTER_DEBUG,
-    )
+    brain_knobs = build_brain_knobs_from_config()
 
     print(f"[BRAIN] local=ollama:{LOCAL_MODEL_NAME} host={OLLAMA_HOST}")
     print(f"[BRAIN] openai_model={OPENAI_CHAT_MODEL} fallback={BRAIN_FALLBACK_TO_CLOUD}")
 
     mem_store = get_memory_store(backend=MEMORY_BACKEND, root_dir=MEMORY_DB_DIR, sqlite_path=MEMORY_SQLITE_PATH)
     if PRINT_ROUTER_DEBUG:
-        try:
-            import inspect
-            print(f"[MEMORY] store_source={inspect.getsourcefile(MemoryStore)}")
-        except Exception:
-            pass
+        print(f"[MEMORY] backend=sqlite path={MEMORY_SQLITE_PATH}")
     if MEMORY_ENABLED and state.memory_read_enabled:
-        mem_store.load_index(state.user_id)
+        # NOTE: ``load_index`` was a no-op for SQLite — see audit §4. Removed.
         if MEMORY_VACUUM_ON_START:
             kept = mem_store.vacuum_all(keep_deleted=False, keep_provisional=True)
             print(f"[MEMORY] vacuumed total_kept={kept}")
+
+    # CLI parity with Discord — load Rin's persistent mood. See audit
+    # cli_parity_features. Mood drives StreamingTTSConfig energy/valence and
+    # injects a mood hint into the LLM prompt via state.mood_hint.
+    from runtime.mood import MoodState, load_mood, save_mood as _save_mood_fn
+    try:
+        if hasattr(mem_store, "_conn"):
+            _cli_mood = load_mood(mem_store._conn)  # type: ignore[attr-defined]
+        else:
+            _cli_mood = MoodState(last_updated=time.time())
+    except Exception:
+        _cli_mood = MoodState(last_updated=time.time())
 
     voice_store: Optional[VoiceProfileStore] = None
     voice_recognizer: Optional[VoiceRecognizer] = None
@@ -782,118 +819,206 @@ def main():
             print(f"[VOICE] disabled (missing dependencies) reason={err}")
 
     workspace_root = Path(__file__).resolve().parent
-    tool_executor: Optional[ToolExecutor] = None
-    if TOOLS_ENABLED:
-        tool_registry = build_default_registry()
-        tool_audit = ToolAuditLogger(log_dir=Path(TOOLS_AUDIT_DIR))
-        _cleanup_logs(
-            TOOLS_AUDIT_DIR,
-            prefix="tool_calls_",
-            max_age_days=LOG_RETENTION_DAYS,
-            max_files=LOG_MAX_FILES,
-            archive_enabled=LOG_ARCHIVE_ENABLED,
-            archive_dir=LOG_ARCHIVE_DIR,
-        )
-        perms = default_permissions(workspace_root)
-        if TOOLS_ALLOW_DELETE:
-            perms = ToolPermissions(
-                allowed_read_roots=perms.allowed_read_roots,
-                allowed_write_roots=perms.allowed_write_roots,
-                allow_delete=True,
-                max_total_arg_bytes=perms.max_total_arg_bytes,
-            )
-        tool_executor = ToolExecutor(
-            registry=tool_registry,
-            permissions=perms,
-            audit_logger=tool_audit,
-            rate_limit_per_minute=TOOLS_RATE_LIMIT_PER_MIN if TOOLS_RATE_LIMIT_PER_MIN > 0 else None,
-            cooldowns={
-                "generate_image": TOOL_COOLDOWN_HEAVY_SECONDS,
-                "analyze_screenshot": TOOL_COOLDOWN_HEAVY_SECONDS,
-                "analyze_image": TOOL_COOLDOWN_HEAVY_SECONDS,
-            },
-        )
+    tool_executor: Optional[ToolExecutor] = build_tool_executor(workspace_root=workspace_root)
+    if tool_executor is not None:
         print(f"[TOOLS] enabled audit_dir={TOOLS_AUDIT_DIR}")
 
     call_local, call_openai, call_local_stream, call_openai_stream, call_local_vision = build_brain_callers(knobs=brain_knobs)
 
-    def _maybe_warm_ollama(*, reason: str = "") -> None:
-        if not OLLAMA_WARMUP:
-            return
-        with _ollama_warm_lock:
-            if _ollama_coord.model_loaded and _ollama_coord.idle_seconds < 5.0:
-                return
-            try:
-                with _ollama_coord.chat_session():
-                    _ = call_local("ping", "You are a system warmup. Reply with 'ok'.", {})
-                msg = f"[OLLAMA] warmup complete ({reason})" if reason else "[OLLAMA] warmup complete"
-                print(msg)
-            except Exception as e:
-                print(f"[OLLAMA] warmup failed: {e}")
+    # Audit REF-3: shared warmup factory used by both CLI and Discord.
+    from runtime.ollama_warmup import make_ollama_warmup as _make_ollama_warmup
+    _maybe_warm_ollama = _make_ollama_warmup(
+        coordinator=_ollama_coord,
+        warm_lock=_ollama_warm_lock,
+        call_local=call_local,
+    )
 
-    if OLLAMA_IDLE_UNLOAD_SECONDS > 0:
-        def _idle_monitor():
-            cfg = OllamaConfig(
+    _ollama_coord.register_process_lifecycle(
+        OllamaConfig(
+            host=OLLAMA_HOST,
+            model=LOCAL_MODEL_NAME,
+            auto_start=OLLAMA_AUTO_START,
+            auto_pull=OLLAMA_AUTO_PULL,
+            keep_alive=OLLAMA_KEEP_ALIVE or None,
+            num_ctx=OLLAMA_NUM_CTX,
+        ),
+        extra_unload_configs=[
+            OllamaConfig(
                 host=OLLAMA_HOST,
-                model=LOCAL_MODEL_NAME,
-                auto_start=OLLAMA_AUTO_START,
-                auto_pull=OLLAMA_AUTO_PULL,
+                model=LOCAL_VISION_MODEL,
+                auto_start=False,
+                auto_pull=False,
                 keep_alive=OLLAMA_KEEP_ALIVE or None,
                 num_ctx=OLLAMA_NUM_CTX,
-            )
-            while True:
-                time.sleep(10.0)
-                if _ollama_coord.model_loaded and _ollama_coord.idle_seconds >= float(OLLAMA_IDLE_UNLOAD_SECONDS):
-                    unload_model(cfg)
-                    _ollama_coord.mark_unloaded()
-        threading.Thread(target=_idle_monitor, daemon=True).start()
+            ),
+        ],
+        idle_unload_seconds=int(OLLAMA_IDLE_UNLOAD_SECONDS),
+        warmup_lock=_ollama_warm_lock,
+    )
 
-    # --- Screen awareness background thread ---
-    _screen_ctx = None
+    # Optional: run the ollama warmup ping during startup so the model is
+    # resident in memory by the time the user says the wake word. Done in a
+    # background thread so it doesn't block the rest of startup.
+    if OLLAMA_WARMUP and OLLAMA_WARMUP_ON_START:
+        threading.Thread(
+            target=_maybe_warm_ollama,
+            kwargs={"reason": "startup"},
+            daemon=True,
+            name="ollama-warmup-startup",
+        ).start()
+
+    # --- Screen awareness background thread (audit REF-3 — shared starter) ---
+    from config import SCREEN_GAME_MODE
+    _cli_game_mode = SCREEN_GAME_MODE
     _screen_stop = threading.Event()
-    try:
-        from config import (
-            SCREEN_AWARENESS_ENABLED, SCREEN_CAPTURE_INTERVAL_SEC,
-            SCREEN_VISION_MODEL, SCREEN_CHANGE_THRESHOLD,
-            SCREEN_VISION_BACKEND, SCREEN_GAME_MODE,
-            SCREEN_GAME_CAPTURE_SEC, SCREEN_GAME_VISION_BACKEND,
-            SCREEN_VISION_MODEL_CLOUD,
-        )
-        _cli_game_mode = SCREEN_GAME_MODE
 
-        if SCREEN_AWARENESS_ENABLED:
-            from runtime.screen_awareness import ScreenContext, screen_awareness_loop
-            from tools.builtins import set_screen_context
-            _screen_ctx = ScreenContext()
-            set_screen_context(_screen_ctx)
+    # Initialize ``awake`` before starting the screen thread so the
+    # ``is_awake_fn`` closure has a defined cell to read. The main loop
+    # later flips this between False / True as the wake-word path fires.
+    awake = False
 
-            def _is_rin_speaking() -> bool:
+    def _is_rin_speaking() -> bool:
+        return ux.get("state") == UXState.SPEAKING
+
+    from runtime.screen_thread import start_screen_awareness_thread as _start_screen
+    _screen_ctx, _ = _start_screen(
+        ollama_host=OLLAMA_HOST,
+        ollama_coordinator=_ollama_coord,
+        stop_event=_screen_stop,
+        is_speaking_fn=_is_rin_speaking,
+        is_awake_fn=lambda: awake,
+        game_mode_fn=lambda: _cli_game_mode,
+        label="CLI",
+    )
+
+    # --- Agenda loop: persistent reminders, commitment follow-ups, and
+    # proactive screen-help offers (runtime/agenda.py). This is what makes
+    # "remind me in 20 minutes" survive restarts and actually get spoken.
+    from runtime.agenda import agenda_loop as _agenda_loop, get_reminder_store
+    _reminder_store = get_reminder_store()
+    _agenda_stop = threading.Event()
+
+    def _agenda_speak(text: str) -> None:
+        try:
+            print(f"\nRIN (agenda): {text}")
+            tts.speak(text)
+        except Exception as e:
+            print(f"[AGENDA] tts.speak failed: {e}")
+
+    threading.Thread(
+        target=_agenda_loop,
+        kwargs=dict(
+            reminder_store=_reminder_store,
+            mem_store=mem_store,
+            get_user_id_fn=lambda: state.user_id,
+            speak_fn=_agenda_speak,
+            is_sleeping_fn=lambda: not awake,
+            is_speaking_fn=_is_rin_speaking,
+            stop_event=_agenda_stop,
+            screen_offer_fn=(_screen_ctx.pop_help_offer if _screen_ctx is not None else None),
+        ),
+        daemon=True,
+        name="cli-agenda",
+    ).start()
+
+    # CLI parity: spontaneous interjections.
+    #
+    # Discord runs runtime.spontaneous.spontaneous_loop in a per-router
+    # thread; the CLI gets the same thing here so an idle Rin can drop a
+    # casual remark instead of silently waiting forever. Disabled when
+    # ENABLE_SPEECH_EFFECTS is false (treated as the same "no extra audio"
+    # toggle), and toggled on by RIN_CLI_SPONTANEOUS=1 (default off because
+    # CLI sessions are usually short and the side audio can surprise).
+    _spontaneous_stop = threading.Event()
+    _cli_group_ctx = None
+    _spontaneous_enabled_cli = (
+        ENABLE_SPEECH_EFFECTS
+        and (os.environ.get("RIN_CLI_SPONTANEOUS", "0").strip().lower() in {"1", "true", "yes"})
+    )
+    if _spontaneous_enabled_cli:
+        try:
+            from runtime.conversation_manager import GroupConversationContext as _GroupCtx
+            from runtime.spontaneous import spontaneous_loop as _spontaneous_loop
+            _cli_group_ctx = _GroupCtx()
+            _cli_group_ctx.add_participant(state.user_id)
+
+            def _cli_speak_fn(text: str, tone) -> None:
+                # Direct blocking speak; barge-in via UX state already
+                # tracks SPEAKING and the loop won't fire again until done.
+                try:
+                    tts.speak(text)
+                except Exception as e:
+                    print(f"[SPONTANEOUS] tts.speak failed: {e}")
+                try:
+                    if _cli_group_ctx is not None:
+                        _cli_group_ctx.record_rin_speech()
+                except Exception:
+                    pass
+
+            def _cli_is_speaking() -> bool:
                 return ux.get("state") == UXState.SPEAKING
 
-            def _screen_thread():
-                screen_awareness_loop(
-                    context=_screen_ctx,
-                    capture_interval_sec=SCREEN_CAPTURE_INTERVAL_SEC,
-                    change_threshold=SCREEN_CHANGE_THRESHOLD,
-                    vision_model=SCREEN_VISION_MODEL,
-                    vision_backend=SCREEN_VISION_BACKEND,
-                    ollama_host=OLLAMA_HOST,
-                    is_speaking_fn=_is_rin_speaking,
-                    is_awake_fn=lambda: awake,
-                    ollama_coordinator=_ollama_coord,
-                    stop_event=_screen_stop,
-                    game_mode_fn=lambda: _cli_game_mode,
-                    game_capture_sec=SCREEN_GAME_CAPTURE_SEC,
-                    game_vision_backend=SCREEN_GAME_VISION_BACKEND,
-                    vision_model_cloud=SCREEN_VISION_MODEL_CLOUD,
-                )
+            def _cli_is_sleeping() -> bool:
+                # "Sleeping" = waiting for the wake word. The loop uses this
+                # to stay quiet while still generating idle inner thoughts.
+                return not awake
 
-            threading.Thread(target=_screen_thread, daemon=True).start()
-            print(f"[SCREEN] Screen awareness started (model={SCREEN_VISION_MODEL}, backend={SCREEN_VISION_BACKEND}).")
-    except Exception as _screen_err:
-        print(f"[SCREEN] Screen awareness not available: {_screen_err}")
+            from runtime.moments import get_random_moment as _get_random_moment
 
-    awake = False
+            threading.Thread(
+                target=_spontaneous_loop,
+                kwargs=dict(
+                    group_ctx=_cli_group_ctx,
+                    mood=_cli_mood,
+                    call_local=call_local,
+                    speak_fn=_cli_speak_fn,
+                    is_sleeping_fn=_cli_is_sleeping,
+                    is_speaking_fn=_cli_is_speaking,
+                    stop_event=_spontaneous_stop,
+                    moment_fn=lambda: _get_random_moment(mem_store, state.user_id),
+                    save_thought_fn=_reminder_store.add_thought,
+                    pop_thought_fn=_reminder_store.pop_unspoken_thought,
+                ),
+                daemon=True,
+                name="cli-spontaneous",
+            ).start()
+            print("[SPONTANEOUS] CLI spontaneous remarks enabled.")
+        except Exception as _spont_err:
+            print(f"[SPONTANEOUS] CLI start failed: {_spont_err}")
+
+    # CLI parity: lightweight foreground-window "activity context" hint.
+    # Discord pulls Rich Presence; CLI doesn't have an analogue. We expose
+    # an opt-in stub that reads the current foreground window title on
+    # Windows (RIN_CLI_ACTIVITY_CONTEXT=1) so the LLM can have a hint about
+    # what app the user is in. Default off — privacy-preserving.
+    _cli_activity_enabled = (
+        os.environ.get("RIN_CLI_ACTIVITY_CONTEXT", "0").strip().lower() in {"1", "true", "yes"}
+    )
+
+    def _cli_get_activity_context() -> Optional[str]:
+        if not _cli_activity_enabled:
+            return None
+        if os.name != "nt":
+            return None
+        try:
+            import ctypes
+            user32 = ctypes.windll.user32  # type: ignore[attr-defined]
+            hwnd = user32.GetForegroundWindow()
+            if not hwnd:
+                return None
+            length = user32.GetWindowTextLengthW(hwnd)
+            if length <= 0:
+                return None
+            buf = ctypes.create_unicode_buffer(length + 1)
+            user32.GetWindowTextW(hwnd, buf, length + 1)
+            title = (buf.value or "").strip()
+            if not title:
+                return None
+            return f"User has '{title}' focused."
+        except Exception:
+            return None
+
+    # ``awake`` is initialized above (before the screen thread starts).
 
     try:
         while True:
@@ -909,6 +1034,25 @@ def main():
                 awake = True
                 _maybe_warm_ollama(reason="awake")
                 print("\n✅ Awake.")
+
+                # First wake of the day: spoken briefing (yesterday's
+                # summary, today's reminders, idle thoughts). Best-effort.
+                try:
+                    from runtime.briefing import build_daily_briefing
+                    _briefing = build_daily_briefing(
+                        mem_store=mem_store,
+                        reminder_store=_reminder_store,
+                        user_id=state.user_id,
+                    )
+                    if _briefing:
+                        print(f"\nRIN (briefing): {_briefing}")
+                        speak_with_barge_in(
+                            tts, _briefing, ux,
+                            allow_barge_in=_allow_barge_in_for_user(state.user_id),
+                        )
+                        _set_state(ux, UXState.IDLE)
+                except Exception as _brief_err:
+                    print(f"[BRIEFING] failed: {_brief_err}")
 
             try:
                 ctx_pre = _conversation_context_by_user.get(state.user_id)
@@ -944,12 +1088,18 @@ def main():
                 interj_type, nudge_line = decide_interjection(
                     ctx_listen,
                     nudge_silence_sec=CONVERSATION_NUDGE_SILENCE_SEC,
+                    continue_silence_sec=CONVERSATION_CONTINUE_SILENCE_SEC,
                     cooldown_sec=CONVERSATION_NUDGE_COOLDOWN_SEC,
                 )
-                if interj_type in ("nudge", "continue_topic") and nudge_line.strip():
-                    print(f"\nRIN (nudge): {nudge_line.strip()}")
-                    speak_with_barge_in(tts, nudge_line.strip(), ux, allow_barge_in=_allow_barge_in_for_user(state.user_id))
-                    ctx_listen.set_rin_spoke(nudge_line.strip(), is_question=False)
+                nudge_line = nudge_line.strip()
+                if interj_type == "continue_topic" and not nudge_line:
+                    # decide_interjection has no LLM access, so the
+                    # continue-topic line is generated here.
+                    nudge_line = generate_continue_topic_line(ctx_listen, call_local)
+                if interj_type in ("nudge", "continue_topic") and nudge_line:
+                    print(f"\nRIN (nudge): {nudge_line}")
+                    speak_with_barge_in(tts, nudge_line, ux, allow_barge_in=_allow_barge_in_for_user(state.user_id))
+                    ctx_listen.set_rin_spoke(nudge_line, is_question=is_rin_question(nudge_line))
                     ctx_listen.mark_silence_initiated()
                 _set_state(ux, UXState.IDLE)
                 continue
@@ -1042,46 +1192,56 @@ def main():
                         continue
 
                     if stage == "capture_phrase":
-                        if _audio_seconds() < VOICE_ENROLL_MIN_SECONDS:
-                            reply = "Please speak a little longer so I can capture your voice."
-                            print("\n[VOICE] enroll_phrase_retry")
-                            print(f"\nRIN (LOCAL): {reply}")
-                            speak_with_barge_in(tts, reply, ux, allow_barge_in=_allow_barge_in_for_user(state.user_id))
+                        # Audit REF-3 follow-up: capture-phrase loop is the
+                        # shared step now (Discord uses the same helper).
+                        audio_secs = _audio_seconds()
+                        emb2 = (
+                            voice_recognizer.embed(turn_audio)
+                            if audio_secs >= VOICE_ENROLL_MIN_SECONDS
+                            else None
+                        )
+                        # Mirror any text-derived embeddings collected
+                        # earlier in the ladder (e.g. the audio captured
+                        # while the user said their name in ``ask_name``).
+                        if pending.get("embeddings") is not embeddings:
+                            pending["embeddings"] = embeddings
+                        step = _step_capture_phrase(
+                            pending,
+                            embedding=emb2,
+                            audio_seconds=audio_secs,
+                            min_seconds=VOICE_ENROLL_MIN_SECONDS,
+                        )
+                        if not step.finalized:
+                            state.pending_voice_enroll = step.pending
+                            print(
+                                "\n[VOICE] enroll_phrase_retry"
+                                if step.too_short
+                                else "\n[VOICE] enroll_phrase"
+                            )
+                            print(f"\nRIN (LOCAL): {step.reply}")
+                            speak_with_barge_in(
+                                tts, step.reply, ux,
+                                allow_barge_in=_allow_barge_in_for_user(state.user_id),
+                            )
                             _set_state(ux, UXState.IDLE)
                             continue
-                        emb2 = voice_recognizer.embed(turn_audio)
-                        if emb2 is not None:
-                            embeddings.append(emb2)
-                        remaining = int(pending.get("remaining", 1))
-                        remaining = max(0, remaining - 1)
-                        pending["remaining"] = remaining
-                        pending["embeddings"] = embeddings
-                        if remaining > 0:
-                            state.pending_voice_enroll = pending
-                            reply = f"Thanks. Please say another phrase ({remaining} more)."
-                            print("\n[VOICE] enroll_phrase")
-                            print(f"\nRIN (LOCAL): {reply}")
-                            speak_with_barge_in(tts, reply, ux, allow_barge_in=_allow_barge_in_for_user(state.user_id))
-                            _set_state(ux, UXState.IDLE)
-                            continue
-
-                        emb_avg = _average_embeddings(embeddings)
-                        if emb_avg is None:
-                            reply = "I couldn't capture a clear voiceprint. Please try again."
+                        # Finalized — persist and announce.
+                        if step.avg_embedding is None:
                             print("\n[VOICE] enroll_failed")
-                            print(f"\nRIN (LOCAL): {reply}")
-                            speak_with_barge_in(tts, reply, ux, allow_barge_in=_allow_barge_in_for_user(state.user_id))
+                            print(f"\nRIN (LOCAL): {step.reply}")
+                            speak_with_barge_in(
+                                tts, step.reply, ux,
+                                allow_barge_in=_allow_barge_in_for_user(state.user_id),
+                            )
                             _set_state(ux, UXState.IDLE)
                             continue
-
                         raw_name = pending.get("pending_name", "")
-                        prof = voice_store.add_profile(raw_name, emb_avg)
+                        prof = voice_store.add_profile(raw_name, step.avg_embedding)
                         state.user_id = prof.user_id
                         state.recognized_voice_id = prof.user_id
                         state.recognized_voice_score = 1.0
                         state.unknown_voice_count = 0
                         state.pending_voice_enroll = None
-                        mem_store.load_index(state.user_id)
                         reply = f"Nice to meet you, {prof.name}. I'll remember your voice."
                         print(f"\n[VOICE] enrolled user_id={prof.user_id}")
                         print(f"\nRIN (LOCAL): {reply}")
@@ -1090,14 +1250,56 @@ def main():
                         continue
 
                     if stage == "verify_existing":
-                        if _audio_seconds() < VOICE_ENROLL_MIN_SECONDS:
-                            reply = "Please speak a little longer so I can verify your voice."
-                            print("\n[VOICE] verify_existing_retry")
+                        # Honor explicit cancel so the user can escape the
+                        # verification dialog instead of getting trapped in
+                        # the retry loop. ("nevermind", "cancel", "no", etc.)
+                        if _is_negation(text):
+                            state.pending_voice_enroll = None
+                            state.unknown_voice_count = 0
+                            reply = "Okay, I'll drop it. Say 'hey rin' to try again later."
+                            print("\n[VOICE] verify_existing_cancelled")
                             print(f"\nRIN (LOCAL): {reply}")
                             speak_with_barge_in(tts, reply, ux, allow_barge_in=_allow_barge_in_for_user(state.user_id))
                             _set_state(ux, UXState.IDLE)
                             continue
-                        emb2 = voice_recognizer.embed(turn_audio)
+
+                        retries = int(pending.get("retries", 0))
+                        # Accumulate audio ACROSS attempts: several short
+                        # utterances ("Nathan." + "This is Nathan.") add up to
+                        # enough signal instead of each being rejected
+                        # individually for being too short (CLI session audit).
+                        _chunks = [
+                            c for c in pending.get("audio_chunks", [])
+                            if isinstance(c, np.ndarray) and c.size > 0
+                        ]
+                        if isinstance(turn_audio, np.ndarray) and turn_audio.size > 0:
+                            _chunks.append(turn_audio)
+                        pending["audio_chunks"] = _chunks
+                        _total_sec = sum(float(c.size) for c in _chunks) / float(SAMPLE_RATE)
+                        if _total_sec < VOICE_VERIFY_MIN_SECONDS:
+                            retries += 1
+                            pending["retries"] = retries
+                            state.pending_voice_enroll = pending
+                            if retries >= VOICE_VERIFY_MAX_RETRIES:
+                                state.pending_voice_enroll = None
+                                state.unknown_voice_count = 0
+                                reply = "I still can't hear you clearly. Let's pause for now — say 'hey rin' to try again."
+                                print(f"\n[VOICE] verify_existing_giveup (retries={retries})")
+                                print(f"\nRIN (LOCAL): {reply}")
+                                speak_with_barge_in(tts, reply, ux, allow_barge_in=_allow_barge_in_for_user(state.user_id))
+                                _set_state(ux, UXState.IDLE)
+                                continue
+                            reply = "Just a tiny bit more — keep talking and I'll get it."
+                            print(f"\n[VOICE] verify_existing_retry (retries={retries}, buffered={_total_sec:.2f}s)")
+                            print(f"\nRIN (LOCAL): {reply}")
+                            speak_with_barge_in(tts, reply, ux, allow_barge_in=_allow_barge_in_for_user(state.user_id))
+                            _set_state(ux, UXState.IDLE)
+                            continue
+                        _verify_audio = np.concatenate(_chunks) if len(_chunks) > 1 else _chunks[0]
+                        # Fresh buffer for any subsequent mismatch retry — stale
+                        # quiet audio shouldn't dilute the next attempt.
+                        pending["audio_chunks"] = []
+                        emb2 = voice_recognizer.embed(_verify_audio)
                         if emb2 is not None:
                             embeddings.append(emb2)
                         emb_avg = _average_embeddings(embeddings)
@@ -1120,17 +1322,36 @@ def main():
                                 state.recognized_voice_threshold = _calibrated_threshold(prof, kind="match")
                                 state.unknown_voice_count = 0
                                 state.pending_voice_enroll = None
-                                mem_store.load_index(state.user_id)
                                 reply = f"Welcome back, {prof.name}."
                                 print(f"\n[VOICE] verified_existing user_id={prof.user_id} avg={score_avg:.3f} max={score_max:.3f}")
                                 print(f"\nRIN (LOCAL): {reply}")
                                 speak_with_barge_in(tts, reply, ux, allow_barge_in=_allow_barge_in_for_user(state.user_id))
                                 _set_state(ux, UXState.IDLE)
                                 continue
-                        state.pending_voice_enroll = None
-                        state.unknown_voice_count = 0
-                        reply = "I have a profile for that name, but the voice didn't match. I can't grant access."
-                        print("\n[VOICE] verify_existing_mismatch")
+                        # Mismatch path: instead of locking the user out
+                        # forever, allow up to N retries with a clear
+                        # explanation. The retry counter is shared with the
+                        # too-short branch above so a confused dialog can't
+                        # bounce between them indefinitely.
+                        retries += 1
+                        pending["retries"] = retries
+                        if retries >= VOICE_VERIFY_MAX_RETRIES:
+                            state.pending_voice_enroll = None
+                            state.unknown_voice_count = 0
+                            score_dbg = f"avg={score_avg:.3f} max={score_max:.3f}" if match else "no match"
+                            reply = (
+                                "The voice still didn't match. I won't grant access this time — "
+                                "say 'hey rin' to start over, or 'enroll my voice' to add a new profile."
+                            )
+                            print(f"\n[VOICE] verify_existing_mismatch_giveup (retries={retries}, {score_dbg})")
+                            print(f"\nRIN (LOCAL): {reply}")
+                            speak_with_barge_in(tts, reply, ux, allow_barge_in=_allow_barge_in_for_user(state.user_id))
+                            _set_state(ux, UXState.IDLE)
+                            continue
+                        state.pending_voice_enroll = pending
+                        score_dbg = f"avg={score_avg:.3f} max={score_max:.3f}" if match else "no match"
+                        reply = "That didn't quite match. Try a longer phrase, or say 'never mind' to stop."
+                        print(f"\n[VOICE] verify_existing_mismatch_retry (retries={retries}, {score_dbg})")
                         print(f"\nRIN (LOCAL): {reply}")
                         speak_with_barge_in(tts, reply, ux, allow_barge_in=_allow_barge_in_for_user(state.user_id))
                         _set_state(ux, UXState.IDLE)
@@ -1148,35 +1369,65 @@ def main():
                             match = voice_store.match(emb)
                             if match:
                                 prof, score_max, score_avg = match
-                                t_avg = _calibrated_threshold(prof, kind="match")
-                                t_max = _calibrated_threshold(prof, kind="max")
-                                t_guard = _calibrated_threshold(prof, kind="guard")
+                                t_avg, t_max, t_guard = compute_acceptance_thresholds(
+                                    prof, recognizer=voice_recognizer
+                                )
                             else:
                                 prof, score_max, score_avg, t_avg, t_max, t_guard = None, None, None, None, None, None
-                            accept = False
-                            if prof and score_avg is not None and score_max is not None:
-                                accept = (score_avg >= t_avg) or (score_max >= t_max and score_avg >= t_guard)
-                            if accept:
-                                state.user_id = identity_map.resolve(
-                                    transport="local",
-                                    local_voice_id=prof.user_id,
+                            accept = bool(prof) and should_accept_voice_match(
+                                score_avg=score_avg,
+                                score_max=score_max,
+                                t_avg=t_avg or 0.0,
+                                t_max=t_max or 0.0,
+                                t_guard=t_guard or 0.0,
+                            )
+                            if accept and prof is not None and score_avg is not None and t_avg is not None:
+                                apply_voice_match_to_state(
+                                    state,
+                                    prof=prof,
+                                    score_avg=float(score_avg),
+                                    t_avg=float(t_avg),
+                                    score_max=score_max,
+                                    embedding=emb,
+                                    voice_store=voice_store,
+                                    identity=identity_map,
+                                    identity_kwargs={"transport": "local"},
+                                    update_min_score=VOICE_EMB_UPDATE_MIN_SCORE,
+                                    history_size=VOICE_EMB_HISTORY,
                                 )
-                                state.recognized_voice_id = prof.user_id
-                                state.recognized_voice_score = float(score_avg)
-                                state.recognized_voice_threshold = float(t_avg)
-                                state.unknown_voice_count = 0
-                                voice_store.update_last_seen(prof.user_id)
-                                if score_max is not None and score_max >= VOICE_EMB_UPDATE_MIN_SCORE:
-                                    voice_store.merge_embedding(prof.user_id, emb, max_history=VOICE_EMB_HISTORY)
-                                mem_store.load_index(state.user_id)
                                 print(f"[VOICE] matched user_id={prof.user_id} avg={score_avg:.3f} max={score_max:.3f} thr_avg={t_avg:.3f}")
                             else:
-                                state.recognized_voice_score = None
-                                state.recognized_voice_threshold = None
+                                # Hysteresis: if we accepted this same user
+                                # within the sticky window, don't clear the
+                                # score on a single borderline frame. This
+                                # keeps tool access stable through normal
+                                # mic noise and prevents the contradictory
+                                # "I can't run that, you're not verified"
+                                # reply right after a successful match.
+                                try:
+                                    _last_at = float(state.last_voice_match_at or 0.0)
+                                    _last_uid = state.last_voice_match_user_id
+                                except AttributeError:
+                                    _last_at, _last_uid = 0.0, None
+                                _within_sticky = (
+                                    _last_uid == state.user_id
+                                    and _last_at > 0.0
+                                    and (time.time() - _last_at) <= VOICE_MATCH_STICKY_SECONDS
+                                )
+                                if _within_sticky:
+                                    # Keep prior recognized_voice_score AND skip
+                                    # unknown counting: a weak frame from a user
+                                    # verified moments ago is almost certainly
+                                    # still them, not a stranger.
+                                    print("\n[VOICE] borderline frame within sticky window (kept identity)")
+                                    pass
+                                else:
+                                    state.recognized_voice_score = None
+                                    state.recognized_voice_threshold = None
                                 is_tool_confirm = state.pending_tool_call and (
                                     _is_affirmation(text) or _is_negation(text)
                                 )
-                                if not is_tool_confirm:
+                                if not is_tool_confirm and not _within_sticky:
                                     state.unknown_voice_count += 1
                                     if state.unknown_voice_count >= VOICE_UNKNOWN_CONFIRM_COUNT:
                                         state.pending_voice_enroll = {
@@ -1195,6 +1446,27 @@ def main():
 
             ctx = _conversation_context_by_user.setdefault(state.user_id, ConversationContext())
             ctx.set_user_spoke(text)
+            # Mirror into the optional spontaneous-loop group ctx so its
+            # silence_since_anyone() reflects real activity. Best-effort.
+            if _cli_group_ctx is not None:
+                try:
+                    _cli_group_ctx.record_speech(state.user_id, text)
+                except Exception:
+                    pass
+            # Cache the tone on RuntimeState so process_text_turn doesn't re-run
+            # the regex detector — see audit LAT-2.
+            state.current_tone = ctx.current_tone.name
+            # Did the user barge in over Rin's last reply? The flag is set
+            # by speak_with_barge_in and consumed exactly once here so the
+            # next prompt can acknowledge the cut-off.
+            state.was_interrupted = bool(ux.pop("interrupted", False))
+            # CLI mood hint for the LLM (parity with Discord). Set before
+            # process_text_turn so it ends up in the prompt context block.
+            try:
+                _hint = _cli_mood.get_mood_instruction()
+                state.mood_hint = _hint if _hint else None
+            except Exception:
+                state.mood_hint = None
 
             # Inject screen context into runtime state
             if _screen_ctx is not None and not _screen_ctx.is_stale(max_age_sec=60):
@@ -1202,15 +1474,29 @@ def main():
             else:
                 state.screen_context = None
 
+            # CLI activity hint (Discord injects Rich Presence here; CLI
+            # uses an opt-in foreground-window title — see RIN_CLI_ACTIVITY_CONTEXT).
+            try:
+                state.activity_context = _cli_get_activity_context()
+            except Exception:
+                state.activity_context = None
+
             trace_id = new_trace_id()
             nlu = nlu_parse(text, trace_id=trace_id)
+
+            # Cold-start notice: if the local model isn't resident yet, the
+            # first token can take 30s+ — say so instead of dead air.
+            if not _ollama_coord.model_loaded:
+                _cold_line = "Give me a sec — my brain's still spinning up."
+                print(f"\nRIN (cold-start): {_cold_line}")
+                speak_with_barge_in(tts, _cold_line, ux, allow_barge_in=False)
 
             _use_streaming = True
             _stream_cancel = threading.Event()
             _audio_q: queue.Queue = queue.Queue()
-            # Detect emotional tone for this utterance
-            from runtime.conversation_manager import detect_emotional_tone
-            _detected_tone = detect_emotional_tone(text)
+            # Reuse the tone already detected by ConversationContext above
+            # — see audit LAT-2.
+            _detected_tone_name = ctx.current_tone.name
 
             _stream_callback = StreamingSentenceCallback(
                 synthesize_fn=tts.synthesize_to_file,
@@ -1218,7 +1504,9 @@ def main():
                 config=StreamingTTSConfig(
                     enable_speech_effects=ENABLE_SPEECH_EFFECTS,
                     enable_reactions=True,
-                    tone_name=_detected_tone.name,
+                    tone_name=_detected_tone_name,
+                    mood_energy=_cli_mood.energy,
+                    mood_valence=_cli_mood.valence,
                 ),
                 cancel_flag=_stream_cancel.is_set,
             )
@@ -1250,11 +1538,12 @@ def main():
                     set_stt_callback=safe_switch_stt,
                     allow_voice_enroll=True,
                     nlu_parse_fn=nlu_parse,
+                    nlu_result=nlu,
                     on_sentence=_stream_callback,
                 )
             elif should_use_backchannel(nlu.confidence, threshold=BACKCHANNEL_CONFIDENCE_THRESHOLD):
                 _use_streaming = False
-                reply_bc = _backchannel_reply(text, call_local, call_openai)
+                reply_bc = _backchannel_reply(text, call_local, call_openai, tone=ctx.current_tone)
                 session_add_turn_to_history(state.user_id, text, reply_bc)
                 turn_result = TurnResult(reply=reply_bc)
                 if PRINT_ROUTER_DEBUG:
@@ -1278,6 +1567,7 @@ def main():
                     set_stt_callback=safe_switch_stt,
                     allow_voice_enroll=True,
                     nlu_parse_fn=nlu_parse,
+                    nlu_result=nlu,
                     on_sentence=_stream_callback,
                 )
 
@@ -1327,10 +1617,47 @@ def main():
 
             ctx.set_rin_spoke(reply, is_question=is_rin_question(reply))
             ctx.set_rin_finished_speaking()
+
+            # Keep the (optional) spontaneous-loop's group ctx in sync so it
+            # can use silence_since_anyone() correctly. Best-effort.
+            if _cli_group_ctx is not None:
+                try:
+                    _cli_group_ctx.record_rin_speech()
+                except Exception:
+                    pass
+
+            # Update + persist Rin's mood (CLI parity with Discord). Best-effort
+            # — never let mood persistence break the turn.
+            try:
+                _cli_mood.update_from_interaction(ctx.current_tone)
+                if hasattr(mem_store, "_conn"):
+                    _save_mood_fn(mem_store._conn, _cli_mood)  # type: ignore[attr-defined]
+            except Exception:
+                pass
+
+            # Memorable-moment capture: high-energy exchanges may be stored
+            # as "moment" memories for later inside-joke callbacks.
+            try:
+                from runtime.moments import maybe_capture_moment
+                maybe_capture_moment(
+                    mem_store,
+                    user_id=state.user_id,
+                    user_text=text,
+                    reply_text=turn_result.reply or "",
+                    tone_name=state.current_tone,
+                )
+            except Exception:
+                pass
+
             _set_state(ux, UXState.IDLE)
 
             if turn_result.should_sleep:
                 awake = False
+                # Don't carry a pending question across sleep — the goodnight
+                # line being phrased as a question caused a bizarre nudge
+                # right after the next wake (CLI session audit).
+                for _ctx in _conversation_context_by_user.values():
+                    _ctx.reset_pending_question()
                 continue
 
             if turn_result.should_exit:
@@ -1346,8 +1673,12 @@ def main():
             session_log.flush_session_log()
         except Exception:
             pass
+        try:
+            from runtime.retention import stop_daily_sweep_thread
+            stop_daily_sweep_thread(timeout=1.0)
+        except Exception:
+            pass
 
 
 if __name__ == "__main__":
-    atexit.register(_unload_ollama_on_exit)
     main()

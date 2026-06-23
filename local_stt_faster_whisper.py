@@ -7,6 +7,12 @@ import numpy as np
 from faster_whisper import WhisperModel
 
 from stt.filters import TranscriptFilter, FilterVerdict
+from config import (
+    STT_FILTER_ENERGY_THRESHOLD,
+    STT_FILTER_NO_SPEECH_THRESHOLD,
+    STT_FILTER_LOGPROB_THRESHOLD,
+    STT_FILTER_MIN_SIGNALS,
+)
 
 
 @dataclass
@@ -67,7 +73,12 @@ class FasterWhisperSTT:
         self._model: Optional[WhisperModel] = None
         self._fallback_model: Optional[WhisperModel] = None
         self._frames: List[np.ndarray] = []
-        self._filter: TranscriptFilter = TranscriptFilter()
+        self._filter: TranscriptFilter = TranscriptFilter(
+            energy_threshold=STT_FILTER_ENERGY_THRESHOLD,
+            no_speech_prob_threshold=STT_FILTER_NO_SPEECH_THRESHOLD,
+            avg_logprob_threshold=STT_FILTER_LOGPROB_THRESHOLD,
+            min_signals_to_reject=STT_FILTER_MIN_SIGNALS,
+        )
 
         self.last_transcribe_s: Optional[float] = None
 

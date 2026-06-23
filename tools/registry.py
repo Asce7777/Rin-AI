@@ -27,6 +27,9 @@ class ToolContext:
     user_prompt: str
     trace_id: Optional[str] = None
     permissions: Optional[ToolPermissions] = None
+    # Canonical user id of the speaker, when known. Lets per-user tools
+    # (reminders) scope their data without a global lookup.
+    user_id: Optional[str] = None
 
 
 class ToolRegistry:

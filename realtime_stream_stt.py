@@ -13,6 +13,12 @@ from config import OPENAI_REALTIME_INPUT_RATE
 
 REALTIME_URL = "wss://api.openai.com/v1/realtime?intent=transcription"
 
+# Gate per-token transcript stdout behind an env knob — see audit §5.
+# In production this floods the console with overlapping text from many
+# parallel sessions; opt-in via RIN_REALTIME_STT_DEBUG=1 to see deltas.
+_REALTIME_STT_DEBUG = (os.environ.get("RIN_REALTIME_STT_DEBUG", "0").strip().lower()
+                       in {"1", "true", "yes"})
+
 
 def _resample_16k_to_24k_pcm16(audio_16k_int16: np.ndarray) -> np.ndarray:
     """Linear interpolation resample 16k -> 24k. Mono int16 in/out."""
@@ -67,6 +73,11 @@ class RealtimeSTTStreamer:
             "OpenAI-Beta: realtime=v1",
         ]
 
+        # Bind queue to the sender thread *locally*, not via self._send_q,
+        # so a future reconnect that swaps self._send_q can still cleanly
+        # signal this specific sender to exit (audit BUG-9).
+        send_q = self._send_q
+
         def on_open(ws):
             ws.send(json.dumps({
                 "type": "session.update",
@@ -86,17 +97,23 @@ class RealtimeSTTStreamer:
             def sender():
                 try:
                     while True:
-                        msg = self._send_q.get()
+                        msg = send_q.get()
                         if msg is None:
                             return
                         ws.send(msg)
                 except Exception as e:
-                    self._err = e
-                    self._done.set()
+                    if ws is self._ws:
+                        self._err = e
+                        self._done.set()
 
             threading.Thread(target=sender, daemon=True).start()
 
-        def on_message(_ws, message):
+        def on_message(ws, message):
+            # Drop messages from a previous (now-stale) session. Without this
+            # check, an old WS dying mid-reconnect would set self._done /
+            # self._err on the freshly-started turn — see audit BUG-9.
+            if ws is not self._ws:
+                return
             try:
                 data = json.loads(message)
                 t = data.get("type")
@@ -105,29 +122,37 @@ class RealtimeSTTStreamer:
                     delta = data.get("delta", "") or ""
                     if delta:
                         self._partial += delta
-                        print(delta, end="", flush=True)
+                        if _REALTIME_STT_DEBUG:
+                            print(delta, end="", flush=True)
 
                 elif t == "conversation.item.input_audio_transcription.completed":
                     self._final = data.get("transcript", "") or self._partial
-                    print()
+                    if _REALTIME_STT_DEBUG:
+                        print()
                     self._done.set()
 
                 elif t == "error":
                     msg = (data.get("error", {}) or {}).get("message", "Realtime error")
                     self._err = RuntimeError(msg)
-                    print()
+                    if _REALTIME_STT_DEBUG:
+                        print()
                     self._done.set()
 
             except Exception as e:
                 self._err = e
-                print()
+                if _REALTIME_STT_DEBUG:
+                    print()
                 self._done.set()
 
-        def on_error(_ws, e):
+        def on_error(ws, e):
+            if ws is not self._ws:
+                return
             self._err = e
             self._done.set()
 
-        def on_close(_ws, _status_code, _msg):
+        def on_close(ws, _status_code, _msg):
+            if ws is not self._ws:
+                return
             if not self._done.is_set():
                 self._done.set()
 
@@ -155,17 +180,45 @@ class RealtimeSTTStreamer:
         return self._ws is not None and self._opened.is_set()
 
     def _ensure_connected(self) -> None:
-        """Reconnect the WebSocket if it has dropped since the last turn."""
+        """Reconnect the WebSocket if it has dropped since the last turn.
+
+        Carefully tears down the old WS and its sender thread before
+        starting a new session, so stale callbacks from the dying socket
+        cannot poison state for the next turn (audit BUG-9):
+
+        1. Clear ``self._ws`` first so the now-stale ``on_close`` /
+           ``on_error`` callbacks short-circuit (they all check
+           ``ws is self._ws``).
+        2. Signal the OLD sender thread by pushing ``None`` onto its
+           queue *before* we replace ``self._send_q``.
+        3. Close the old WS and join the run_forever thread so its
+           callbacks actually drain.
+        """
         if self._is_connected:
             return
         print("[REALTIME_STT] WebSocket dropped — reconnecting...")
+        old_ws = self._ws
+        old_thread = self._ws_thread
+        old_send_q = self._send_q
+        self._ws = None
+        self._ws_thread = None
         try:
-            if self._ws:
-                self._ws.close()
+            old_send_q.put_nowait(None)
         except Exception:
             pass
+        try:
+            if old_ws:
+                old_ws.close()
+        except Exception:
+            pass
+        if old_thread is not None and old_thread.is_alive():
+            try:
+                old_thread.join(timeout=2.0)
+            except Exception:
+                pass
         self._opened.clear()
         self._done.clear()
+        self._err = None
         self._send_q = queue.Queue()
         self.start()
 

@@ -1,7 +1,7 @@
 import asyncio
+import atexit
 import json
 import logging
-import atexit
 import subprocess
 import os
 import queue
@@ -49,153 +49,40 @@ from brains.ollama_coordinator import OllamaCoordinator
 _ollama_coord = OllamaCoordinator()
 _ollama_warm_lock = threading.Lock()
 _screen_ctx_discord = None
-_game_mode_active = False
+# Module-scope so atexit can signal it on shutdown — see audit BUG-6.
+# Otherwise the screen-awareness daemon thread keeps polling forever.
+_screen_stop_discord: threading.Event = threading.Event()
 
 
 def _touch_ollama_activity() -> None:
     _ollama_coord.touch()
 
 
-def _maybe_warm_ollama(*, reason: str = "") -> None:
-    if not OLLAMA_WARMUP:
-        return
-    with _ollama_warm_lock:
-        if _ollama_coord.model_loaded and _ollama_coord.idle_seconds < 5.0:
-            return
-        try:
-            with _ollama_coord.chat_session():
-                _ = call_local("ping", "You are a system warmup. Reply with 'ok'.", {})
-            msg = f"[OLLAMA] warmup complete ({reason})" if reason else "[OLLAMA] warmup complete"
-            print(msg)
-        except Exception as e:
-            print(f"[OLLAMA] warmup failed: {e}")
+# Audit REF-3: warmup is built lazily after ``call_local`` is constructed
+# (further down in the module). A module-level placeholder lets early
+# callers (e.g. the on_ready hook) invoke it safely with a no-op until the
+# real factory has been bound.
+def _maybe_warm_ollama(*, reason: str = "") -> None:  # pragma: no cover - replaced at runtime
+    return None
 
 
-def _log_sleep_transcript(
-    *,
-    guild_id: Optional[int],
-    channel_id: Optional[int],
-    user_id: str,
-    user_label: str,
-    text: str,
-    ts: float,
-) -> None:
-    try:
-        session_log._cleanup_logs(
-            DISCORD_SLEEP_LOG_DIR,
-            prefix="sleep_",
-            max_age_days=LOG_RETENTION_DAYS,
-            max_files=LOG_MAX_FILES,
-            archive_enabled=LOG_ARCHIVE_ENABLED,
-            archive_dir=LOG_ARCHIVE_DIR,
-        )
-        Path(DISCORD_SLEEP_LOG_DIR).mkdir(parents=True, exist_ok=True)
-        p = Path(DISCORD_SLEEP_LOG_DIR) / "sleep_transcripts.jsonl"
-        obj = {
-            "ts": ts,
-            "guild_id": guild_id,
-            "channel_id": channel_id,
-            "user_id": user_id,
-            "user_label": user_label,
-            "text": text,
-        }
-        with p.open("a", encoding="utf-8") as f:
-            f.write(json.dumps(obj, ensure_ascii=False) + "\n")
-    except Exception:
-        pass
+from discord_app.sleep_log import log_sleep_transcript as _log_sleep_transcript  # noqa: E402
+
+from runtime.streaming_tts import split_into_sentence_chunks as _split_into_sentences  # noqa: E402
 
 
-def _split_into_sentences(text: str) -> list[str]:
-    """
-    Split text into sentence-sized chunks for streaming TTS.
-    Groups very short sentences together to avoid choppy playback.
-    """
-    if not text or not text.strip():
-        return []
-    text = text.strip()
-    # If text is short enough, don't split
-    if len(text) <= 80:
-        return [text]
-    # Split on sentence boundaries
-    raw_sentences = re.split(r'(?<=[.!?])\s+', text)
-    if len(raw_sentences) <= 1:
-        return [text]
-    # Group very short sentences together (min ~30 chars per TTS chunk)
-    chunks: list[str] = []
-    current = ""
-    for s in raw_sentences:
-        s = s.strip()
-        if not s:
-            continue
-        if current and len(current) + len(s) + 1 > 120:
-            chunks.append(current.strip())
-            current = s
-        else:
-            current = (current + " " + s).strip() if current else s
-    if current.strip():
-        chunks.append(current.strip())
-    return chunks if chunks else [text]
+from discord_app.messaging import (
+    split_discord_message as _split_discord_message,
+    send_discord_message as _send_discord_message,
+)
 
-
-def _split_discord_message(text: str, limit: int = 2000) -> list[str]:
-    s = (text or "").strip()
-    if not s:
-        return []
-    if len(s) <= limit:
-        return [s]
-    parts: list[str] = []
-    remaining = s
-    while remaining:
-        if len(remaining) <= limit:
-            parts.append(remaining)
-            break
-        # Prefer splitting on blank lines, then single newlines, then spaces.
-        cut = remaining.rfind("\n\n", 0, limit)
-        if cut == -1:
-            cut = remaining.rfind("\n", 0, limit)
-        if cut == -1:
-            cut = remaining.rfind(" ", 0, limit)
-        if cut == -1:
-            cut = limit
-        chunk = remaining[:cut].rstrip()
-        parts.append(chunk)
-        remaining = remaining[cut:].lstrip()
-    return parts
-
-
-async def _send_discord_message(channel: discord.abc.Messageable, text: str) -> None:
-    for part in _split_discord_message(text):
-        await channel.send(part)
-
-
-def _unload_ollama_on_exit() -> None:
-    if not _ollama_coord.model_loaded:
-        return
-    for model_name in (LOCAL_MODEL_NAME, LOCAL_VISION_MODEL):
-        cfg = OllamaConfig(
-            host=OLLAMA_HOST,
-            model=model_name,
-            auto_start=False,
-            auto_pull=False,
-            keep_alive=OLLAMA_KEEP_ALIVE or None,
-            num_ctx=OLLAMA_NUM_CTX,
-        )
-        unload_model(cfg)
-    _ollama_coord.mark_unloaded()
-
-
-atexit.register(_unload_ollama_on_exit)
 
 from config import (
     DISCORD_BOT_TOKEN,
     DISCORD_COMMAND_PREFIX,
-    DISCORD_ALLOWED_CHANNELS,
-    DISCORD_ALLOWED_GUILDS,
-    DISCORD_ADMIN_USER_IDS,
     DISCORD_USE_VOICE_ID,
     DISCORD_SINGLE_TURN_MODE,
     DISCORD_VOICE_SAMPLE_RATE,
-    DISCORD_VOICE_FRAME_MS,
     DISCORD_VOICE_MIN_SECONDS,
     DISCORD_VOICE_RMS_THRESHOLD,
     DISCORD_BARGE_RMS_THRESHOLD,
@@ -217,27 +104,22 @@ from config import (
     DISCORD_SLEEP_LOG_DIR,
     TOOLS_ENABLED,
     TOOLS_AUDIT_DIR,
-    TOOLS_ALLOW_DELETE,
-    TOOLS_RATE_LIMIT_PER_MIN,
     LOG_RETENTION_DAYS,
     LOG_MAX_FILES,
     LOG_ARCHIVE_ENABLED,
     LOG_ARCHIVE_DIR,
-    TOOL_COOLDOWN_HEAVY_SECONDS,
     MEMORY_ENABLED,
     MEMORY_MAX_CONTEXT_ITEMS,
     MEMORY_DB_DIR,
     MEMORY_BACKEND,
     MEMORY_SQLITE_PATH,
+    MEMORY_STORE_ASSISTANT_COMMITMENTS,
     RAG_ENABLED,
     RAG_TOP_K,
     RAG_MIN_SCORE,
     DEFAULT_STT_MODE,
     DEFAULT_CHAT_MODE,
     OPENAI_CHAT_MODEL,
-    OPENAI_STORE,
-    ROUTER_LOCAL_MAX_CHARS,
-    ROUTER_FORCE_OPENAI_WORDS,
     OLLAMA_HOST,
     OLLAMA_AUTO_START,
     OLLAMA_AUTO_PULL,
@@ -245,22 +127,13 @@ from config import (
     OLLAMA_IDLE_UNLOAD_SECONDS,
     OLLAMA_KEEP_ALIVE,
     OLLAMA_NUM_CTX,
-    OLLAMA_TEMPERATURE,
-    OLLAMA_REPEAT_PENALTY,
     LOCAL_MODEL_NAME,
     LOCAL_VISION_MODEL,
     BRAIN_FALLBACK_TO_CLOUD,
     PRINT_ROUTER_DEBUG,
     SCREEN_AWARENESS_ENABLED,
     SCREEN_AWARENESS_IN_DISCORD,
-    SCREEN_CAPTURE_INTERVAL_SEC,
-    SCREEN_VISION_MODEL,
-    SCREEN_CHANGE_THRESHOLD,
-    SCREEN_VISION_BACKEND,
     SCREEN_GAME_MODE,
-    SCREEN_GAME_CAPTURE_SEC,
-    SCREEN_GAME_VISION_BACKEND,
-    SCREEN_VISION_MODEL_CLOUD,
     VOICE_ID_ENABLED,
     VOICE_DB_DIR,
     VOICE_MATCH_THRESHOLD,
@@ -279,8 +152,6 @@ from config import (
     VOICE_EMBED_BACKEND,
     VOICE_EMBED_MODEL,
     VOICE_EMBED_DEVICE,
-    IDENTITY_MAP_PATH,
-    IDENTITY_PROTECTED_IDS,
     LOCAL_WHISPER_MODEL_SIZE,
     LOCAL_WHISPER_LANGUAGE,
     LOCAL_WHISPER_DEVICE,
@@ -299,33 +170,31 @@ from config import (
     WAKEWORD_MODEL_PATH,
     WAKEWORD_INFERENCE,
 )
-from contracts import RuntimeState, Transcript, IntentResult, new_trace_id
+from contracts import RuntimeState, new_trace_id
 from brains.orchestrator import BrainKnobs, build_brain_callers
-from brains.local_brain import OllamaConfig, unload_model
-from tools import (
-    ToolAuditLogger,
-    ToolExecutor,
-    build_default_registry,
-    ToolPermissions,
-    default_permissions,
-    parse_tool_calls,
-)
+from brains.bootstrap import build_brain_knobs_from_config
+from tools.bootstrap import build_tool_executor
+from brains.local_brain import OllamaConfig
+from tools import ToolExecutor
 from voice import VoiceRecognizer, VoiceProfileStore
 from memory import MemoryStore, get_memory_store
 from local_stt_faster_whisper import FasterWhisperSTT
-from audio.preprocessing import AudioPreprocessor
-from runtime.text_turn import process_text_turn, runtime_context as build_runtime_context
+from runtime.text_turn import process_text_turn
 from runtime import session_log
-from runtime.identity import IdentityMap
+from runtime.voice_identity import (
+    apply_voice_match_to_state,
+    compute_acceptance_thresholds,
+    should_accept_voice_match,
+)
+from runtime.voice_enroll import step_capture_phrase
 from runtime.conversation_manager import (
     ConversationContext,
     GroupConversationContext,
     is_rin_question,
     should_use_backchannel,
-    generate_backchannel_prompt,
     should_rin_engage,
-    is_addressed_to_rin,
 )
+from runtime.streaming_tts import StreamingSentenceCallback, StreamingTTSConfig
 from runtime.session import add_turn_to_history as session_add_turn_to_history
 from runtime.text_turn import TurnResult
 from training.data_collector import get_collector as get_training_collector
@@ -342,156 +211,38 @@ from config import (
     TRAINING_DATA_ENABLED,
 )
 
-_sleep_log_enabled = bool(DISCORD_SLEEP_LOG)
-
-from nlu.parser import nlu_parse, nlu_parse_with_llm_fallback
+from nlu.parser import nlu_parse
 from runtime.backchannel import backchannel_reply as _backchannel_reply
 
 
-def _parse_id_list(values: list[str]) -> set[str]:
-    return {v.strip() for v in values if str(v).strip()}
-
-
-def _discord_user_label(user: discord.abc.User) -> str:
-    for attr in ("display_name", "global_name", "name"):
-        val = getattr(user, attr, None)
-        if val:
-            return str(val)
-    return str(getattr(user, "id", ""))
-
-
-def _normalize_canonical_id(raw: str) -> str:
-    s = (raw or "").strip()
-    s = re.sub(r"[\x00-\x1F\x7F]", "", s)
-    s = re.sub(r"\s+", " ", s).strip()
-    return s
-
-
-def _normalize_discord_id(raw: str) -> str:
-    s = (raw or "").strip()
-    s = re.sub(r"^discord\s*:\s*", "", s, flags=re.IGNORECASE)
-    s = re.sub(r"\D", "", s)
-    return s
-
-
-ALLOWED_CHANNELS = _parse_id_list(DISCORD_ALLOWED_CHANNELS)
-ALLOWED_GUILDS = _parse_id_list(DISCORD_ALLOWED_GUILDS)
-ADMIN_USER_IDS = _parse_id_list(DISCORD_ADMIN_USER_IDS)
-IDENTITY = IdentityMap(MEMORY_SQLITE_PATH, legacy_json_path=IDENTITY_MAP_PATH)
-PROTECTED_IDS = {str(v).strip().lower() for v in IDENTITY_PROTECTED_IDS if str(v).strip()}
-_pending_link_confirm: Dict[str, Tuple[str, float]] = {}
-
-
-def _is_protected_canonical(canonical_id: str) -> bool:
-    return (canonical_id or "").strip().lower() in PROTECTED_IDS
-
-
-def _check_link_confirm(discord_user_id: str, target_canonical: str) -> bool:
-    key = str(discord_user_id)
-    pending = _pending_link_confirm.get(key)
-    if not pending:
-        return False
-    canon, exp = pending
-    if time.time() > exp:
-        _pending_link_confirm.pop(key, None)
-        return False
-    return canon == target_canonical
-
-
-def _set_link_confirm(discord_user_id: str, target_canonical: str, ttl_s: float = 60.0) -> None:
-    _pending_link_confirm[str(discord_user_id)] = (target_canonical, time.time() + ttl_s)
-
-
-def _allow_discord_context(message: discord.Message) -> bool:
-    if message.guild and ALLOWED_GUILDS:
-        if str(message.guild.id) not in ALLOWED_GUILDS:
-            return False
-    if message.channel and ALLOWED_CHANNELS:
-        if str(message.channel.id) not in ALLOWED_CHANNELS:
-            return False
-    return True
+from discord_app.audio_pipeline import (
+    VoiceSegment,
+    discord_audio_preprocessor as _discord_audio_preprocessor,
+    calibrated_threshold as _calibrated_threshold,
+    voice_threshold as _voice_threshold,
+)
+from discord_app.identity_link import (
+    discord_user_label as _discord_user_label,
+)
+from discord_app.permissions import (
+    allow_discord_context as _allow_discord_context,
+    allow_tools_for_discord_text as _allow_tools_for_discord_text,
+    is_protected_canonical as _is_protected_canonical,
+)
+from discord_app.permissions import allow_tools_for_discord as _allow_tools_for_discord_impl
+from discord_app.state import IDENTITY, _states, get_state_for_canonical
+from discord_app.runtime_flags import FLAGS as _FLAGS
+from discord_app.commands_admin import register_admin_commands
+from discord_app.commands_info import register_info_commands
+from discord_app.commands_link import register_link_commands
+from discord_app.commands_modes import register_mode_commands
+from discord_app.commands_voice_enroll import register_voice_enroll_commands
 
 
 def _allow_tools_for_discord(state: RuntimeState, discord_user_id: str) -> bool:
-    if str(discord_user_id) not in ADMIN_USER_IDS:
-        return False
-    if not DISCORD_USE_VOICE_ID:
-        return True
-    score = state.recognized_voice_score
-    threshold = state.recognized_voice_threshold
-    canonical = IDENTITY.resolve(transport="discord", discord_user_id=str(discord_user_id))
-    return (score is not None) and (threshold is not None) and (score >= threshold) and (state.user_id == canonical)
-
-def _allow_tools_for_discord_text(state: RuntimeState, discord_user_id: str) -> bool:
-    # Text-only commands cannot verify voice; allow admin-only tools here.
-    return str(discord_user_id) in ADMIN_USER_IDS
-
-def _voice_threshold(voice_recognizer: Optional[VoiceRecognizer], kind: str) -> float:
-    is_ecapa = bool(voice_recognizer and voice_recognizer.backend_name() == "ecapa")
-    if kind == "match":
-        return VOICE_MATCH_THRESHOLD_ECAPA if is_ecapa else VOICE_MATCH_THRESHOLD
-    if kind == "max":
-        return VOICE_MATCH_THRESHOLD_MAX_ECAPA if is_ecapa else VOICE_MATCH_THRESHOLD_MAX
-    if kind == "guard":
-        return VOICE_MATCH_THRESHOLD_GUARD_ECAPA if is_ecapa else VOICE_MATCH_THRESHOLD_GUARD
-    raise ValueError("unknown_threshold_kind")
+    return _allow_tools_for_discord_impl(state, discord_user_id, identity=IDENTITY)
 
 
-def _calibrated_threshold(prof, *, kind: str, voice_recognizer: Optional[VoiceRecognizer]) -> float:
-    base = _voice_threshold(voice_recognizer, kind)
-    if prof.calib_mean is None or prof.calib_std is None:
-        return base
-    if kind == "match":
-        thresh = prof.calib_mean - (VOICE_CALIB_SIGMA * prof.calib_std)
-        return max(base, float(thresh))
-    if kind == "guard":
-        thresh = (prof.calib_mean - (VOICE_CALIB_SIGMA * prof.calib_std)) - 0.05
-        return max(base, float(thresh))
-    if kind == "max":
-        thresh = (prof.calib_mean - (VOICE_CALIB_SIGMA * prof.calib_std)) + 0.05
-        return max(base, float(thresh))
-    return base
-
-
-def _downsample(samples: np.ndarray, in_rate: int, out_rate: int) -> np.ndarray:
-    """Resample audio to out_rate. Delegates to audio.preprocessing."""
-    from audio.preprocessing import resample
-    return resample(samples, in_rate, out_rate)
-
-
-def _to_mono(samples: np.ndarray) -> np.ndarray:
-    """Convert stereo to mono. Delegates to audio.preprocessing."""
-    from audio.preprocessing import to_mono
-    return to_mono(samples)
-
-
-# Shared audio preprocessor instance for Discord -> STT pipeline
-_discord_audio_preprocessor = AudioPreprocessor(
-    target_sample_rate=16000,
-    enable_high_pass=DISCORD_AUDIO_HIGH_PASS,
-    high_pass_cutoff_hz=DISCORD_AUDIO_HIGH_PASS_CUTOFF,
-    enable_noise_gate=DISCORD_AUDIO_NOISE_GATE,
-    noise_gate_threshold_rms=DISCORD_AUDIO_NOISE_GATE_THRESHOLD,
-    enable_normalize=DISCORD_AUDIO_NORMALIZE,
-)
-
-
-def _average_embeddings(embs: list[np.ndarray]) -> Optional[np.ndarray]:
-    items = [e for e in embs if isinstance(e, np.ndarray) and e.size > 0]
-    if not items:
-        return None
-    try:
-        return np.mean(np.stack(items), axis=0)
-    except Exception:
-        return items[0]
-
-
-@dataclass
-class VoiceSegment:
-    user_id: str
-    audio_i16: np.ndarray
-    rms: float
-    ts: float
 
 
 class DiscordVoiceRouter(voice_recv.AudioSink):
@@ -514,6 +265,7 @@ class DiscordVoiceRouter(voice_recv.AudioSink):
         call_local,
         call_openai,
         call_local_stream=None,
+        call_openai_stream=None,
     ):
         super().__init__()
         self.bot = bot
@@ -531,11 +283,18 @@ class DiscordVoiceRouter(voice_recv.AudioSink):
         self.call_local = call_local
         self.call_openai = call_openai
         self.call_local_stream = call_local_stream
+        self.call_openai_stream = call_openai_stream
 
         self._buffers: Dict[str, list[np.ndarray]] = {}
         self._silence_frames: Dict[str, int] = {}
         self._in_speech: Dict[str, bool] = {}
         self._user_labels: Dict[str, str] = {}
+        # FIFO ordering by arrival time (audit Discord-latency item).
+        # The previous PriorityQueue was keyed on (-rms, ts) which let
+        # loud utterances jump ahead of quieter ones — unfair and made
+        # debug logs hard to follow. The (priority, ts) tuple is kept so
+        # nothing downstream needs to change; we just always use the same
+        # priority so ordering collapses to ts.
         self._queue: "queue.PriorityQueue[Tuple[float, float, VoiceSegment]]" = queue.PriorityQueue()
         self._lock = threading.Lock()
         self._processing = False
@@ -560,6 +319,18 @@ class DiscordVoiceRouter(voice_recv.AudioSink):
         self._conversation_ctx: Dict[str, ConversationContext] = {}
         self._group_ctx = GroupConversationContext()
         self._processing_user: Optional[str] = None  # per-user gate (replaces blanket single-turn drop)
+
+        # Per-discord-user voice-id cache (audit Discord-latency item).
+        # Each utterance previously ran ECAPA + profile match in full; if
+        # the same discord_uid had a high-confidence match very recently
+        # we can skip the embed entirely on follow-ups. Cache shape:
+        #   discord_uid -> (canonical_user_id, score_avg, threshold, expires_at)
+        self._voice_id_cache: Dict[str, Tuple[str, float, float, float]] = {}
+        # How long a cached identity is trusted for follow-up turns.
+        self._voice_id_cache_ttl_sec: float = 8.0
+        # Confidence band that qualifies for caching (must be solidly
+        # above threshold; we deliberately don't cache borderline matches).
+        self._voice_id_cache_min_margin: float = 0.10
 
         # Seed group context with current voice channel members so group mode
         # is detected immediately on join/rejoin (not only after everyone speaks).
@@ -586,14 +357,59 @@ class DiscordVoiceRouter(voice_recv.AudioSink):
         except Exception:
             pass
 
+        # Barge-in acknowledgment: set by the audio callback when the user
+        # talks over Rin; consumed by the next _handle_segment turn.
+        self._was_interrupted = False
+        # Most recent canonical speaker — used by the agenda loop and
+        # moment callbacks to scope per-user data.
+        self._last_canonical_user: str = ""
+
+        # Persistent agenda: reminders, commitment follow-ups, proactive
+        # screen-help offers (runtime/agenda.py).
+        from runtime.agenda import agenda_loop, get_reminder_store
+        self._reminder_store = get_reminder_store()
+        self._agenda_stop = threading.Event()
+
+        def _agenda_speak(text: str) -> None:
+            wav = self._synthesize_to_wav(text)
+            if wav:
+                self._tts_queue.put(wav)
+                self._group_ctx.record_rin_speech()
+
+        self._agenda_thread = threading.Thread(
+            target=agenda_loop,
+            kwargs={
+                "reminder_store": self._reminder_store,
+                "mem_store": mem_store,
+                "get_user_id_fn": lambda: self._last_canonical_user,
+                "speak_fn": _agenda_speak,
+                "is_sleeping_fn": lambda: self._sleeping,
+                "is_speaking_fn": lambda: self._rin_speaking,
+                "stop_event": self._agenda_stop,
+                # Read the module global at call time — the screen context
+                # may be created after this router.
+                "screen_offer_fn": (
+                    lambda: _screen_ctx_discord.pop_help_offer()
+                    if _screen_ctx_discord is not None else None
+                ),
+            },
+            daemon=True,
+        )
+        self._agenda_thread.start()
+
         # Spontaneous interjection background thread
         self._spontaneous_stop = threading.Event()
         from runtime.spontaneous import spontaneous_loop
+        from runtime.moments import get_random_moment
+
+        def _moment_fn():
+            uid = self._last_canonical_user
+            return get_random_moment(self.mem_store, uid) if uid else None
+
         self._spontaneous_thread = threading.Thread(
             target=spontaneous_loop,
             kwargs={
                 "group_ctx": self._group_ctx,
-                "conversation_ctxs": self._conversation_ctx,
                 "mood": self._mood,
                 "call_local": self.call_local,
                 "synthesize_fn": self._synthesize_to_wav,
@@ -601,6 +417,9 @@ class DiscordVoiceRouter(voice_recv.AudioSink):
                 "is_sleeping_fn": lambda: self._sleeping,
                 "is_speaking_fn": lambda: self._rin_speaking,
                 "stop_event": self._spontaneous_stop,
+                "moment_fn": _moment_fn,
+                "save_thought_fn": self._reminder_store.add_thought,
+                "pop_thought_fn": self._reminder_store.pop_unspoken_thought,
             },
             daemon=True,
         )
@@ -662,7 +481,7 @@ class DiscordVoiceRouter(voice_recv.AudioSink):
         with self._lock:
             # Per-user processing gate: only drop audio from the user currently
             # being processed, allowing other users to still buffer their audio.
-            if self._single_turn_mode and not (self._sleeping and _sleep_log_enabled):
+            if self._single_turn_mode and not (self._sleeping and _FLAGS.sleep_log_enabled):
                 if self._processing_user == uid and (self._processing or self._queued_count > 0):
                     self._buffers[uid] = []
                     self._silence_frames[uid] = 0
@@ -689,6 +508,7 @@ class DiscordVoiceRouter(voice_recv.AudioSink):
                 self._barge_run += 1
                 if self._barge_run >= DISCORD_BARGE_HOLD_WRITES:
                     self._tts_cancel = True
+                    self._was_interrupted = True
                     self._barge_run = 0
                     self._rin_speaking = False
                     try:
@@ -709,15 +529,20 @@ class DiscordVoiceRouter(voice_recv.AudioSink):
                 if duration_s < DISCORD_VOICE_MIN_SECONDS:
                     return
                 seg = VoiceSegment(user_id=uid, audio_i16=audio, rms=rms, ts=time.time())
-                if self._single_turn_mode and not (self._sleeping and _sleep_log_enabled):
+                if self._single_turn_mode and not (self._sleeping and _FLAGS.sleep_log_enabled):
                     if self._processing_user == uid and (self._processing or self._queued_count > 0):
                         return
-                self._queue.put((-rms, seg.ts, seg))
+                # FIFO: use seg.ts as the sort key (audit Discord-latency).
+                self._queue.put((seg.ts, seg.ts, seg))
                 self._queued_count += 1
 
     def cleanup(self) -> None:
         try:
             self._spontaneous_stop.set()
+        except Exception:
+            pass
+        try:
+            self._agenda_stop.set()
         except Exception:
             pass
         try:
@@ -749,6 +574,10 @@ class DiscordVoiceRouter(voice_recv.AudioSink):
             self._sleep_epoch = time.time()
             self._reset_buffers()
             self._reset_wakeword_state()
+            # A goodnight line phrased as a question must not nudge users
+            # ("Take your time — what do you think?") after the next wake.
+            for _ctx in self._conversation_ctx.values():
+                _ctx.reset_pending_question()
 
     def _disconnect_voice(self, *, reason: str, wait_for_tts: bool = False, wait_timeout_s: float = 6.0) -> None:
         if self._disconnecting:
@@ -780,6 +609,11 @@ class DiscordVoiceRouter(voice_recv.AudioSink):
                 _voice_router_by_guild.pop(int(gid), None)
             except Exception:
                 pass
+            # Stop spontaneous timer + close owned STT — see audit BUG-5.
+            try:
+                self.cleanup()
+            except Exception as e:
+                print(f"[DISCORD] router cleanup failed on disconnect: {e}")
 
         asyncio.run_coroutine_threadsafe(_do_disconnect(), self.bot.loop)
 
@@ -850,15 +684,16 @@ class DiscordVoiceRouter(voice_recv.AudioSink):
                     self.bot.loop,
                 )
                 return
-            if _sleep_log_enabled:
+            if _FLAGS.sleep_log_enabled:
                 if self._stt_ready is not None and not self._stt_ready.is_set():
                     return
                 if _discord_stt_error:
                     return
                 try:
-                    self._stt.begin_turn()
-                    self._stt.append_frame_16k(samples_16k)
-                    text = self._stt.commit_and_wait_final().strip()
+                    with _discord_stt_turn_lock:
+                        self._stt.begin_turn()
+                        self._stt.append_frame_16k(samples_16k)
+                        text = self._stt.commit_and_wait_final().strip()
                 except Exception:
                     text = ""
                 if text:
@@ -875,12 +710,6 @@ class DiscordVoiceRouter(voice_recv.AudioSink):
             return
 
         if state.pending_voice_enroll is not None:
-            if (samples_16k.size / 16000.0) < VOICE_ENROLL_MIN_SECONDS:
-                asyncio.run_coroutine_threadsafe(
-                    self.text_channel.send("Please speak a bit longer for enrollment."),
-                    self.bot.loop,
-                )
-                return
             if not (self.voice_recognizer and self.voice_store and self.voice_recognizer.is_ready()):
                 asyncio.run_coroutine_threadsafe(
                     self.text_channel.send("Voice enrollment isn't available right now."),
@@ -888,42 +717,35 @@ class DiscordVoiceRouter(voice_recv.AudioSink):
                 )
                 state.pending_voice_enroll = None
                 return
-            emb = self.voice_recognizer.embed(samples_16k)
-            if emb is None:
-                asyncio.run_coroutine_threadsafe(
-                    self.text_channel.send("I couldn't capture that phrase. Try again."),
-                    self.bot.loop,
-                )
+            audio_seconds = float(samples_16k.size) / 16000.0
+            emb = self.voice_recognizer.embed(samples_16k) if audio_seconds >= VOICE_ENROLL_MIN_SECONDS else None
+            step = step_capture_phrase(
+                state.pending_voice_enroll,
+                embedding=emb,
+                audio_seconds=audio_seconds,
+                min_seconds=VOICE_ENROLL_MIN_SECONDS,
+            )
+            asyncio.run_coroutine_threadsafe(
+                self.text_channel.send(step.reply or "Captured."),
+                self.bot.loop,
+            )
+            if not step.finalized:
+                state.pending_voice_enroll = step.pending
                 return
-            pending = state.pending_voice_enroll
-            pending.setdefault("embeddings", []).append(emb)
-            remaining = int(pending.get("remaining", VOICE_ENROLL_PHRASES))
-            remaining = max(0, remaining - 1)
-            pending["remaining"] = remaining
-            if remaining > 0:
-                asyncio.run_coroutine_threadsafe(
-                    self.text_channel.send(f"Captured phrase. {remaining} more to go."),
-                    self.bot.loop,
-                )
-                return
-            name = pending.get("name") or str(user_id)
-            emb_avg = _average_embeddings(pending.get("embeddings") or [])
-            if emb_avg is None:
-                asyncio.run_coroutine_threadsafe(
-                    self.text_channel.send("Enrollment failed; no usable audio."),
-                    self.bot.loop,
-                )
-                state.pending_voice_enroll = None
-                return
+            # Finalized — persist and clear.
+            pending = state.pending_voice_enroll or {}
+            name = pending.get("pending_name") or pending.get("name") or str(user_id)
             try:
-                canonical_id = IDENTITY.resolve(transport="discord", discord_user_id=str(user_id))
+                # Reuse the canonical_id resolved at the top of
+                # _handle_segment instead of doing a second lookup
+                # (audit §5).
                 self.voice_store.upsert_profile_with_id(
                     user_id=str(canonical_id),
                     name=name,
-                    embeddings=pending.get("embeddings") or [emb_avg],
+                    embeddings=pending.get("embeddings") or [step.avg_embedding],
                 )
                 asyncio.run_coroutine_threadsafe(
-                    self.text_channel.send("Voice enrollment complete."),
+                    self.text_channel.send(f"Voice enrollment complete for {name}."),
                     self.bot.loop,
                 )
             except Exception as e:
@@ -935,14 +757,44 @@ class DiscordVoiceRouter(voice_recv.AudioSink):
             return
 
         if self.voice_recognizer and self.voice_store and self.voice_recognizer.is_ready():
-            emb = self.voice_recognizer.embed(samples_16k)
+            now_ts = time.time()
+            cached = self._voice_id_cache.get(str(user_id))
+            if cached is not None:
+                cached_uid, cached_score, cached_thr, cached_exp = cached
+                if cached_exp >= now_ts:
+                    state.user_id = IDENTITY.resolve(
+                        transport="discord",
+                        discord_user_id=str(user_id),
+                        local_voice_id=cached_uid,
+                    )
+                    state.recognized_voice_id = cached_uid
+                    state.recognized_voice_score = float(cached_score)
+                    state.recognized_voice_threshold = float(cached_thr)
+                    if PRINT_ROUTER_DEBUG:
+                        print(
+                            f"[VOICE_ID] cache hit uid={cached_uid} "
+                            f"score={cached_score:.3f} ttl={cached_exp - now_ts:.1f}s "
+                            f"discord_uid={user_id} (skipping embed)"
+                        )
+                    cached = None  # consumed
+                else:
+                    self._voice_id_cache.pop(str(user_id), None)
+
+            embed_now = state.recognized_voice_id is None
+            emb = self.voice_recognizer.embed(samples_16k) if embed_now else None
             if emb is not None:
                 prof, score_max, score_avg = self.voice_store.match(emb)
                 if prof and score_max is not None and score_avg is not None:
-                    t_avg = _calibrated_threshold(prof, kind="match", voice_recognizer=self.voice_recognizer)
-                    t_max = _calibrated_threshold(prof, kind="max", voice_recognizer=self.voice_recognizer)
-                    t_guard = _calibrated_threshold(prof, kind="guard", voice_recognizer=self.voice_recognizer)
-                    accept = (score_avg >= t_avg) or (score_max >= t_max and score_avg >= t_guard)
+                    t_avg, t_max, t_guard = compute_acceptance_thresholds(
+                        prof, recognizer=self.voice_recognizer
+                    )
+                    accept = should_accept_voice_match(
+                        score_avg=score_avg,
+                        score_max=score_max,
+                        t_avg=t_avg,
+                        t_max=t_max,
+                        t_guard=t_guard,
+                    )
                     if PRINT_ROUTER_DEBUG:
                         label = prof.user_id if accept else f"~{prof.user_id}(rejected)"
                         print(
@@ -952,22 +804,42 @@ class DiscordVoiceRouter(voice_recv.AudioSink):
                             f"accept={accept} discord_uid={user_id}"
                         )
                     if accept:
-                        resolved = IDENTITY.resolve(
-                            transport="discord",
-                            discord_user_id=str(user_id),
-                            local_voice_id=prof.user_id,
+                        apply_voice_match_to_state(
+                            state,
+                            prof=prof,
+                            score_avg=float(score_avg),
+                            t_avg=float(t_avg),
+                            score_max=score_max,
+                            embedding=emb,
+                            voice_store=self.voice_store,
+                            identity=IDENTITY,
+                            identity_kwargs={
+                                "transport": "discord",
+                                "discord_user_id": str(user_id),
+                            },
+                            update_min_score=VOICE_EMB_UPDATE_MIN_SCORE,
+                            history_size=VOICE_EMB_HISTORY,
                         )
-                        state.user_id = resolved
-                        state.recognized_voice_id = prof.user_id
-                        state.recognized_voice_score = float(score_avg)
-                        state.recognized_voice_threshold = float(t_avg)
-                        self.voice_store.update_last_seen(prof.user_id)
-                        if score_max >= VOICE_EMB_UPDATE_MIN_SCORE:
-                            self.voice_store.merge_embedding(prof.user_id, emb, max_history=VOICE_EMB_HISTORY)
+                        # Cache this identity for follow-up turns within
+                        # _voice_id_cache_ttl_sec, but only if the match
+                        # is comfortably above threshold (audit Discord-
+                        # latency item). Borderline matches re-embed every
+                        # turn so identity can flip cleanly.
+                        if (score_avg - t_avg) >= self._voice_id_cache_min_margin:
+                            self._voice_id_cache[str(user_id)] = (
+                                prof.user_id,
+                                float(score_avg),
+                                float(t_avg),
+                                time.time() + self._voice_id_cache_ttl_sec,
+                            )
                     else:
                         state.recognized_voice_id = None
                         state.recognized_voice_score = None
                         state.recognized_voice_threshold = None
+                        # A rejection invalidates any prior cached identity
+                        # for this discord_uid — they may have switched seats
+                        # or been replaced by another speaker.
+                        self._voice_id_cache.pop(str(user_id), None)
                 elif PRINT_ROUTER_DEBUG:
                     print("[VOICE_ID] no profile match")
 
@@ -992,8 +864,6 @@ class DiscordVoiceRouter(voice_recv.AudioSink):
             return
 
         ctx = self._conversation_ctx.setdefault(canonical_id, ConversationContext())
-        self._stt.begin_turn()
-        self._stt.append_frame_16k(samples_16k)
 
         # Build initial_prompt: domain vocabulary + optional previous text
         initial_parts = []
@@ -1003,13 +873,20 @@ class DiscordVoiceRouter(voice_recv.AudioSink):
             initial_parts.append(ctx.last_user_text)
         initial_prompt = " ".join(initial_parts).strip() or None
 
-        text = self._stt.commit_and_wait_final(initial_prompt=initial_prompt).strip()
+        with _discord_stt_turn_lock:
+            self._stt.begin_turn()
+            self._stt.append_frame_16k(samples_16k)
+            text = self._stt.commit_and_wait_final(initial_prompt=initial_prompt).strip()
         if not text:
             return
         print(f"[DISCORD] STT text: {text}")
 
-        # Record speech in group context
-        self._group_ctx.record_speech(canonical_id)
+        # Record speech in group context. Capture silence *before* recording,
+        # otherwise the just-updated timestamp makes silence ~0 and the
+        # natural-pause branch in should_rin_engage() can never fire.
+        silence_before = self._group_ctx.silence_since_anyone()
+        self._group_ctx.record_speech(canonical_id, text)
+        self._last_canonical_user = canonical_id
 
         # Group mode engagement check: skip response if Rin shouldn't engage
         if not should_rin_engage(
@@ -1023,6 +900,7 @@ class DiscordVoiceRouter(voice_recv.AudioSink):
             busy_utterances=DISCORD_GROUP_BUSY_UTTERANCES,
             busy_window=DISCORD_GROUP_BUSY_WINDOW,
             silence_before_interject=DISCORD_GROUP_SILENCE_BEFORE_INTERJECT,
+            silence_sec=silence_before,
         ):
             if PRINT_ROUTER_DEBUG:
                 print(f"[DISCORD GROUP] skipping response (not addressed, group mode active)")
@@ -1032,21 +910,43 @@ class DiscordVoiceRouter(voice_recv.AudioSink):
             return
 
         ctx.set_user_spoke(text)
+
+        # Voice-requested daily briefing ("Rin, give me my briefing" /
+        # "...dm me my briefing"). Owner-only: the briefing carries the
+        # owner's personal reminders and summaries. Handled before the LLM
+        # turn — it's a deterministic feature, not a chat response.
+        from config import OWNER_CANONICAL_ID as _OWNER_ID
+        if (
+            _OWNER_ID
+            and canonical_id.strip().lower() == _OWNER_ID
+            and re.search(r"\bbriefing\b|\bbrief me\b", text, re.IGNORECASE)
+        ):
+            via_dm = bool(re.search(r"\bdm\b|\bdirect message\b", text, re.IGNORECASE))
+            try:
+                self.deliver_briefing(
+                    canonical_id=canonical_id,
+                    discord_user_id=str(user_id),
+                    via_dm=via_dm,
+                )
+            except Exception as e:
+                print(f"[BRIEFING] voice request failed: {e}")
+            session_add_turn_to_history(canonical_id, text, "(delivered daily briefing)")
+            return
+
         _ollama_coord.user_turn_start()
 
-        # Set group mode hint on state so process_text_turn includes it in the LLM context
-        if self._group_ctx.is_group_mode(
+        # Set group mode hint on state so process_text_turn includes it in the
+        # LLM context. In group mode, also attach the recent group chat buffer
+        # so Rin sees the conversational flow, not just the triggering line.
+        gm_hint = self._group_ctx.group_mode_hint(
             threshold=DISCORD_GROUP_MODE_THRESHOLD,
             window_sec=DISCORD_GROUP_SPEAKER_WINDOW,
-        ):
-            n_speakers = self._group_ctx.get_active_speaker_count(DISCORD_GROUP_SPEAKER_WINDOW)
-            state.group_mode_hint = (
-                f"GROUP MODE ({n_speakers} speakers active): "
-                "Keep responses to 1-2 short sentences max. "
-                "You're one of several people talking."
-            )
-        else:
-            state.group_mode_hint = None
+        )
+        if gm_hint:
+            buffered = self._group_ctx.get_buffered_context()
+            if buffered:
+                gm_hint = f"{gm_hint}\n{buffered}"
+        state.group_mode_hint = gm_hint
 
         # Inject mood hint
         mood_hint = self._mood.get_mood_instruction()
@@ -1085,45 +985,51 @@ class DiscordVoiceRouter(voice_recv.AudioSink):
         else:
             state.screen_context = None
 
+        # Barge-in acknowledgment: consume the interruption flag set by the
+        # audio callback so this turn's prompt opens with a natural nod to
+        # being cut off. Cleared after the turn (state objects persist).
+        state.was_interrupted = self._was_interrupted
+        self._was_interrupted = False
+
         trace_id = new_trace_id()
         nlu = nlu_parse(text, trace_id=trace_id)
-        if nlu.actions:
-            result = process_text_turn(
-                text=text,
-                state=state,
-                mem_store=self.mem_store,
-                tool_executor=self.tool_executor,
-                voice_store=self.voice_store,
-                voice_recognizer=self.voice_recognizer,
-                brain_knobs=self.brain_knobs,
-                call_local=self.call_local,
-                call_openai=self.call_openai,
-                stt=None,
-                tts=None,
-                allow_tools_for_user=lambda _uid: _allow_tools_for_discord(state, str(user_id)),
-                set_stt_callback=None,
-                allow_voice_enroll=False,
-                nlu_parse_fn=nlu_parse,
+
+        # Streaming LLM → TTS pipeline (same StreamingSentenceCallback the
+        # CLI uses): sentences are synthesized and queued for playback while
+        # the LLM is still generating, Neuro-sama style. process_text_turn
+        # owns routing, context, tools, memory, and history — this method
+        # only adapts the audio side. This replaced the ~400-line
+        # ``_try_streaming_voice_reply`` fork of the turn pipeline.
+        _stream_cb: Optional[StreamingSentenceCallback] = None
+        if self._tts_enabled:
+            _stream_cb = StreamingSentenceCallback(
+                synthesize_fn=self._synthesize_to_wav,
+                audio_queue=self._tts_queue,
+                config=StreamingTTSConfig(
+                    enable_speech_effects=ENABLE_SPEECH_EFFECTS,
+                    enable_reactions=True,
+                    tone_name=ctx.current_tone.name if ctx.current_tone else "NEUTRAL",
+                    mood_energy=self._mood.energy,
+                    mood_valence=self._mood.valence,
+                ),
+                cancel_flag=lambda: self._tts_cancel,
             )
-        elif should_use_backchannel(nlu.confidence, threshold=BACKCHANNEL_CONFIDENCE_THRESHOLD):
-            # Generate emotionally-aware backchannel using conversation context
-            bc_prompt = generate_backchannel_prompt(text, ctx.current_tone)
-            try:
-                meta_bc: dict = {}
-                reply_bc = self.call_local(text, bc_prompt, meta_bc)
-                reply_bc = (reply_bc or "").strip()
-                if not reply_bc:
-                    reply_bc = _backchannel_reply(text, self.call_local, self.call_openai)
-            except Exception:
-                reply_bc = _backchannel_reply(text, self.call_local, self.call_openai)
-            session_add_turn_to_history(canonical_id, text, reply_bc)
-            result = TurnResult(reply=reply_bc)
-            if PRINT_ROUTER_DEBUG:
-                print(f"[DISCORD CONV] backchannel reply (low confidence, tone={ctx.current_tone.name})")
-        else:
-            # Try streaming path for voice (overlapped LLM + TTS like Neuro-sama)
-            streamed = self._try_streaming_voice_reply(text, state, ctx, canonical_id)
-            if not streamed:
+            self._rin_speaking = True
+            self._rin_speaking_since = time.time()
+
+        streamed_sentences = 0
+        try:
+            if not nlu.actions and should_use_backchannel(nlu.confidence, threshold=BACKCHANNEL_CONFIDENCE_THRESHOLD):
+                # Emotionally-aware backchannel (cloud-first with local fallback
+                # inside backchannel_reply — see audit LAT-7).
+                reply_bc = _backchannel_reply(
+                    text, self.call_local, self.call_openai, tone=ctx.current_tone,
+                )
+                session_add_turn_to_history(canonical_id, text, reply_bc)
+                result = TurnResult(reply=reply_bc)
+                if PRINT_ROUTER_DEBUG:
+                    print(f"[DISCORD CONV] backchannel reply (low confidence, tone={ctx.current_tone.name})")
+            else:
                 result = process_text_turn(
                     text=text,
                     state=state,
@@ -1134,21 +1040,35 @@ class DiscordVoiceRouter(voice_recv.AudioSink):
                     brain_knobs=self.brain_knobs,
                     call_local=self.call_local,
                     call_openai=self.call_openai,
+                    call_local_stream=self.call_local_stream,
+                    call_openai_stream=self.call_openai_stream,
                     stt=None,
                     tts=None,
                     allow_tools_for_user=lambda _uid: _allow_tools_for_discord(state, str(user_id)),
                     set_stt_callback=None,
                     allow_voice_enroll=False,
                     nlu_parse_fn=nlu_parse,
+                    nlu_result=nlu,
+                    on_sentence=_stream_cb,
                 )
-            else:
-                # Streaming path handled everything (TTS already queued)
-                _touch_ollama_activity()
-                _ollama_coord.user_turn_end()
-                return
+        finally:
+            # Always shut the synthesis worker down (even on turn errors —
+            # otherwise the thread leaks and _rin_speaking sticks True,
+            # muting Rin permanently). Blocks until in-flight sentences
+            # have landed on the playback queue.
+            if _stream_cb is not None:
+                _stream_cb.finish()
+                streamed_sentences = _stream_cb.sentence_count
+                if streamed_sentences and PRINT_ROUTER_DEBUG:
+                    print(f"[STREAM] streamed {streamed_sentences} sentence(s)")
+                if streamed_sentences == 0:
+                    # Nothing queued by the stream; the post-turn TTS block
+                    # re-raises the flag if it queues the reply itself.
+                    self._rin_speaking = False
         _touch_ollama_activity()
 
         reply = result.reply
+        state.was_interrupted = False
         ctx.set_rin_spoke(reply, is_question=is_rin_question(reply))
         self._group_ctx.record_rin_speech(addressed_user=canonical_id)
         # Update mood based on interaction tone
@@ -1159,6 +1079,44 @@ class DiscordVoiceRouter(voice_recv.AudioSink):
                 save_mood(self.mem_store._conn, self._mood)
         except Exception:
             pass
+        # Memorable-moment capture (inside-joke callbacks later).
+        try:
+            from runtime.moments import maybe_capture_moment
+            maybe_capture_moment(
+                self.mem_store,
+                user_id=canonical_id,
+                user_text=text,
+                reply_text=reply or "",
+                tone_name=ctx.current_tone.name if ctx.current_tone else None,
+            )
+        except Exception:
+            pass
+        # First interaction of the day: queue the spoken daily briefing
+        # right after this reply (yesterday's summary, today's reminders,
+        # idle thoughts from while the user was away). Owner-only AND
+        # solo-only on Discord: in a group call the briefing is by request
+        # instead ("Rin, [dm me] my briefing" or !briefing) so personal
+        # reminders aren't auto-announced to the room.
+        try:
+            from config import OWNER_CANONICAL_ID
+            if (
+                OWNER_CANONICAL_ID
+                and canonical_id.strip().lower() == OWNER_CANONICAL_ID
+                and self._humans_in_channel() <= 1
+            ):
+                from runtime.briefing import build_daily_briefing
+                _briefing = build_daily_briefing(
+                    mem_store=self.mem_store,
+                    reminder_store=self._reminder_store,
+                    user_id=canonical_id,
+                )
+                if _briefing and self._tts_enabled:
+                    _wav = self._synthesize_to_wav(_briefing)
+                    if _wav:
+                        self._tts_queue.put(_wav)
+                        print(f"[BRIEFING] {_briefing}")
+        except Exception as _brief_err:
+            print(f"[BRIEFING] failed: {_brief_err}")
         if reply:
             print(f"[DISCORD] Reply: {reply}")
         # Training data collection (voice path, non-streaming) — background thread
@@ -1185,9 +1143,10 @@ class DiscordVoiceRouter(voice_recv.AudioSink):
                 except Exception as _te:
                     print(f"[TRAINING] voice collect error: {_te}")
             threading.Thread(target=_bg_training_voice, daemon=True).start()
-        if self._tts_enabled and reply:
-            # Sentence-level streaming: split into sentences and queue each
-            # so the first sentence starts playing while the rest synthesize
+        if self._tts_enabled and reply and streamed_sentences == 0:
+            # Non-streamed reply (backchannel, NLU action, pending confirm):
+            # split into sentences and queue each so the first sentence
+            # starts playing while the rest synthesize.
             sentences = _split_into_sentences(reply)
             if sentences:
                 self._rin_speaking = True
@@ -1237,6 +1196,12 @@ class DiscordVoiceRouter(voice_recv.AudioSink):
                 url = str(args.get("url") or "").strip()
                 if url:
                     urls.append(url)
+            elif name == "play_music":
+                # Result data is forwarded by handle_brain_tool_calls for
+                # playback tools — queue the resolved audio file.
+                music_path = str((action.get("data") or {}).get("path") or "").strip()
+                if music_path:
+                    self.queue_music(music_path)
             elif name == "web_search":
                 for entry in (state.last_web_search_results or [])[:3]:
                     url = str(entry.get("url") or "").strip()
@@ -1269,470 +1234,82 @@ class DiscordVoiceRouter(voice_recv.AudioSink):
             )
             return
 
-    def _try_streaming_voice_reply(
-        self,
-        text: str,
-        state: RuntimeState,
-        ctx: ConversationContext,
-        canonical_id: str,
-    ) -> bool:
-        """Attempt streaming LLM → overlapped TTS for faster voice response.
-
-        Returns True if streaming was used (caller should skip normal path).
-        Returns False if streaming isn't available (fall back to normal path).
-        """
-        if not self.call_local_stream:
-            return False
-        if not self._tts_enabled:
-            return False
-        # Only use streaming for the normal conversation path (auto/local route)
-        if state.chat_mode == "cloud":
-            return False
-
-        from brains.prompts import rin_system_prompt
-        from brains.router import decide_route
-        from runtime.session import (
-            add_turn_to_history as _add_turn,
-            render_history_block as _render_history,
-            render_summary_block as _render_summary,
-        )
-        from runtime.conversation_manager import detect_emotional_tone, tone_instruction
-
-        # Build context the same way process_text_turn does
-        trace_id = new_trace_id()
-        transcript = Transcript(
-            trace_id=trace_id,
-            raw_text=text,
-            normalized_text=text,
-            confidence=0.0,
-            language="en",
-        )
-        intent_result = IntentResult(
-            trace_id=trace_id,
-            exit=False,
-            override=False,
-            action_request=None,
-            name="chat",
-            slots={},
-            confidence=0.6,
-        )
-
-        # Check if route would be LOCAL
-        decision = decide_route(
-            transcript,
-            intent_result,
-            force_openai_words=self.brain_knobs.force_openai_words,
-            local_max_chars=self.brain_knobs.local_max_chars,
-            state=state,
-        )
-        if decision.route != "LOCAL":
-            return False
-
-        if PRINT_ROUTER_DEBUG:
-            print(f"[ROUTER] trace={decision.trace_id} route={decision.route} why={decision.why} meta={decision.meta} [STREAMING]")
-        print(f"[ROUTER_DECISION] {{'route': '{decision.route}', 'why': '{decision.why}', 'meta': {decision.meta}}}")
-
-        # Build runtime context (memory, history, summary, tone) — same as process_text_turn
-        ctx_parts = [build_runtime_context(state)]
-
-        if MEMORY_ENABLED and getattr(state, "memory_read_enabled", True):
-            semantic_items = []
-            if RAG_ENABLED:
-                semantic_items = self.mem_store.query_semantic(
-                    state.user_id, text, top_k=RAG_TOP_K, min_score=RAG_MIN_SCORE,
-                )
-            mem_block = self.mem_store.render_context_block(
-                state.user_id, max_items=MEMORY_MAX_CONTEXT_ITEMS, semantic_items=semantic_items,
-            )
-            if mem_block.strip():
-                ctx_parts.append(mem_block)
-
-        # Session summary and conversation history (critical for continuity)
+    def _humans_in_channel(self) -> int:
+        """Number of non-bot members currently in Rin's voice channel."""
         try:
-            sum_block = _render_summary(canonical_id)
-            if sum_block.strip():
-                ctx_parts.append(sum_block)
+            ch = self._voice_client.channel
+            return sum(1 for m in getattr(ch, "members", []) if not m.bot)
         except Exception:
-            pass
+            return 1
 
-        try:
-            hist_block = _render_history(canonical_id)
-            if hist_block.strip():
-                ctx_parts.append(hist_block)
-        except Exception:
-            pass
-
-        try:
-            tone = detect_emotional_tone(text)
-            hint = tone_instruction(tone)
-            if hint:
-                ctx_parts.append(f"TONE HINT: {hint}")
-        except Exception:
-            pass
-
-        # Mood hint
-        mood_hint = self._mood.get_mood_instruction()
-        if mood_hint:
-            ctx_parts.append(mood_hint)
-
-        # Activity context (games, music)
-        try:
-            from runtime.activity import get_channel_activities, format_activity_context
-            activities = get_channel_activities(self._voice_client)
-            act_ctx = format_activity_context(activities)
-            if act_ctx:
-                ctx_parts.append(f"ACTIVITY CONTEXT: {act_ctx}")
-        except Exception:
-            pass
-
-        # Per-user relationship hint
-        try:
-            from runtime.relationships import load_relationship, save_relationship
-            if hasattr(self.mem_store, '_conn'):
-                rel = load_relationship(self.mem_store._conn, canonical_id)
-                rel_hint = rel.get_relationship_instruction()
-                if rel_hint:
-                    ctx_parts.append(rel_hint)
-                # Update after building context (so current interaction counts)
-                rel.update_from_interaction(ctx.current_tone)
-                save_relationship(self.mem_store._conn, rel)
-        except Exception:
-            pass
-
-        # Group mode: append a length constraint when multiple speakers are active
-        if self._group_ctx.is_group_mode(
-            threshold=DISCORD_GROUP_MODE_THRESHOLD,
-            window_sec=DISCORD_GROUP_SPEAKER_WINDOW,
-        ):
-            n_speakers = self._group_ctx.get_active_speaker_count(DISCORD_GROUP_SPEAKER_WINDOW)
-            ctx_parts.append(
-                f"GROUP MODE ({n_speakers} speakers active): "
-                "Keep responses to 1-2 short sentences max. "
-                "You're one of several people talking."
-            )
-
-        full_context = "\n\n".join(ctx_parts)
-
-        # Dynamic few-shot injection from style DB
-        _few_shot = ""
-        _variant = ""
-        try:
-            from config import TRAINING_FEW_SHOT_ENABLED, TRAINING_FEW_SHOT_COUNT, TRAINING_PROMPT_AB_ENABLED
-            if TRAINING_FEW_SHOT_ENABLED:
-                from training.style_db import get_style_db
-                _sdb = get_style_db()
-                _few_shot = _sdb.get_few_shot_examples(text, n=TRAINING_FEW_SHOT_COUNT)
-            if TRAINING_PROMPT_AB_ENABLED:
-                from training.prompt_ab import get_current_variant
-                _variant = get_current_variant()
-        except ImportError:
-            pass  # training deps not installed
-        except Exception as _train_err:
-            print(f"[TRAINING] stream few-shot/AB error: {_train_err}")
-
-        sys_prompt = rin_system_prompt(
-            runtime_context=full_context,
-            few_shot_examples=_few_shot,
-            prompt_variant=_variant,
-        )
-
-        # Stream from Ollama with overlapped TTS.
-        # Synthesis runs in a background thread so the LLM stream isn't blocked
-        # while Azure TTS generates audio.  A small thread pool (2 workers)
-        # lets sentence N+1 begin synthesizing while N is still in-flight,
-        # eliminating the inter-sentence gap.
-        self._rin_speaking = True
-        self._rin_speaking_since = time.time()
-        meta: dict = {}
-        sentence_count = 0
-        _ACTION_LINE_RE = re.compile(r'^ACTION:\S+.*$', re.IGNORECASE | re.MULTILINE)
-
-        _current_tone = ctx.current_tone
-        _reaction_played = False
-        _synth_q: "queue.Queue[object]" = queue.Queue()
-        _SYNTH_DONE = object()
-
-        def _on_sentence(sentence: str) -> None:
-            nonlocal sentence_count, _reaction_played
-            if self._tts_cancel:
-                return
-            spoken = _ACTION_LINE_RE.sub('', sentence).strip()
-            if not spoken:
-                return
-            sentence_count += 1
-            if sentence_count == 1 and not _reaction_played:
-                _reaction_played = True
-                try:
-                    from audio.reactions import get_reaction_sound
-                    reaction_path = get_reaction_sound(_current_tone)
-                    if reaction_path:
-                        self._tts_queue.put(reaction_path)
-                except Exception:
-                    pass
-            from runtime.speech_effects import strip_emojis
-            spoken = strip_emojis(spoken)
-            if ENABLE_SPEECH_EFFECTS:
-                try:
-                    from runtime.speech_effects import apply_speech_effects
-                    spoken = apply_speech_effects(
-                        spoken,
-                        mood_energy=self._mood.energy,
-                        mood_valence=self._mood.valence,
-                        tone_name=_current_tone.name,
-                    )
-                except Exception:
-                    pass
-            if PRINT_ROUTER_DEBUG and sentence_count == 1:
-                print(f"[STREAM] first sentence ready ({len(spoken)} chars)")
-            _synth_q.put(spoken)
-
-        def _synth_worker() -> None:
-            """Background worker: synthesizes sentences and queues wav paths."""
-            from concurrent.futures import ThreadPoolExecutor
-            pending = []
-            def _drain():
-                while pending:
-                    f = pending[0]
-                    if not f.done():
-                        break
-                    pending.pop(0)
-                    try:
-                        wp = f.result()
-                        if wp and not self._tts_cancel:
-                            self._tts_queue.put(wp)
-                    except Exception as e:
-                        print(f"[STREAM] synth error: {e}")
-            with ThreadPoolExecutor(max_workers=2) as pool:
-                while True:
-                    _drain()
-                    try:
-                        item = _synth_q.get(timeout=0.1)
-                    except queue.Empty:
-                        if self._tts_cancel:
-                            break
-                        continue
-                    if item is _SYNTH_DONE:
-                        break
-                    if self._tts_cancel:
-                        break
-                    fut = pool.submit(self._synthesize_to_wav, item, _current_tone)
-                    pending.append(fut)
-                for f in pending:
-                    if self._tts_cancel:
-                        f.cancel()
-                        continue
-                    try:
-                        wp = f.result(timeout=15.0)
-                        if wp and not self._tts_cancel:
-                            self._tts_queue.put(wp)
-                    except Exception:
-                        pass
-
-        _synth_thread = threading.Thread(target=_synth_worker, daemon=True)
-        _synth_thread.start()
-
-        try:
-            full_reply = self.call_local_stream(
-                text, sys_prompt, meta, on_sentence=_on_sentence,
-            )
-        except Exception as e:
-            print(f"[STREAM] error: {e}, falling back to normal path")
-            _synth_q.put(_SYNTH_DONE)
-            _synth_thread.join(timeout=5.0)
-            self._rin_speaking = False
-            return False
-
-        # Signal synth worker that streaming is done, wait for remaining synthesis
-        _synth_q.put(_SYNTH_DONE)
-        _synth_thread.join(timeout=30.0)
-
-        full_reply = (full_reply or "").strip()
-        if not full_reply:
-            self._rin_speaking = False
-            return True
-
-        # Execute any ACTION:TOOL commands the LLM emitted (e.g. open_url)
-        from tools import render_tool_results_block, ToolResult as _ToolResult
-        tool_results: list = []
-        if self.tool_executor and "ACTION:TOOL" in full_reply:
+    def _dm_user(self, discord_user_id: str, text: str) -> None:
+        """Send a DM to a Discord user from a worker thread (best-effort)."""
+        async def _send():
             try:
-                tool_calls_parsed, _, tool_parse_errors = parse_tool_calls(full_reply)
-                if tool_parse_errors and PRINT_ROUTER_DEBUG:
-                    print(f"[STREAM] tool parse errors: {tool_parse_errors}")
-                for tc in tool_calls_parsed:
-                    try:
-                        tres = self.tool_executor.execute(
-                            tc.name, tc.args,
-                            user_prompt=text,
-                            confirmed=True,
-                            trace_id=trace_id,
-                        )
-                        tool_results.append(tres)
-                        if PRINT_ROUTER_DEBUG:
-                            print(f"[STREAM] tool executed: {tc.name} -> success={tres.success}")
-                    except Exception as te:
-                        if PRINT_ROUTER_DEBUG:
-                            print(f"[STREAM] tool exec error ({tc.name}): {te}")
-            except Exception as tpe:
-                if PRINT_ROUTER_DEBUG:
-                    print(f"[STREAM] tool parsing error: {tpe}")
+                user = self.bot.get_user(int(discord_user_id)) or await self.bot.fetch_user(int(discord_user_id))
+                await user.send(text)
+            except Exception as e:
+                print(f"[DISCORD] DM failed: {e}")
+        asyncio.run_coroutine_threadsafe(_send(), self.bot.loop)
 
-        # Queue music if play_music tool was used
-        for tr in tool_results:
-            if tr.success and tr.tool_name == "play_music" and tr.data:
-                music_path = tr.data.get("path")
-                if music_path:
-                    self.queue_music(music_path)
-
-        # Clean reply: strip ACTION: lines and emojis (TTS reads them literally)
-        from runtime.speech_effects import strip_emojis
-        clean_reply = _ACTION_LINE_RE.sub('', full_reply).strip()
-        clean_reply = strip_emojis(clean_reply)
-
-        # If tools returned data (e.g. web_search results), do a follow-up LLM
-        # call so Rin can summarize the results to the user.
-        data_results = [r for r in tool_results if r.success and r.data and r.tool_name not in {"open_url", "play_music"}]
-        if data_results:
-            try:
-                results_block = render_tool_results_block(data_results)
-                followup_prompt = (
-                    f"You just ran tools for the user. Here are the results:\n"
-                    f"{results_block}\n\n"
-                    f"User's original request: {text}\n"
-                    f"Summarize the results naturally and conversationally. Be concise."
-                )
-                followup_meta: dict = {}
-                followup_reply = self.call_local(followup_prompt, sys_prompt, followup_meta)
-                followup_reply = (followup_reply or "").strip()
-                followup_reply = _ACTION_LINE_RE.sub('', followup_reply).strip()
-                if followup_reply:
-                    wav_path = self._synthesize_to_wav(followup_reply)
-                    if wav_path:
-                        self._tts_queue.put(wav_path)
-                    clean_reply = (clean_reply + " " + followup_reply).strip() if clean_reply else followup_reply
-                    if PRINT_ROUTER_DEBUG:
-                        print(f"[STREAM] tool followup: {followup_reply[:100]}")
-            except Exception as fe:
-                if PRINT_ROUTER_DEBUG:
-                    print(f"[STREAM] tool followup error: {fe}")
-
-        # If the LLM only emitted a tool command with no spoken text, provide a
-        # short confirmation so Rin doesn't go silent after executing the action.
-        if not clean_reply:
-            clean_reply = "Done!"
-            wav_path = self._synthesize_to_wav(clean_reply)
-            if wav_path:
-                self._tts_queue.put(wav_path)
-
-        print(f"\nRIN (LOCAL/STREAM): {clean_reply}")
-        print(f"[DISCORD] Reply: {clean_reply}")
-
-        ctx.set_rin_spoke(clean_reply, is_question=is_rin_question(clean_reply))
-        self._group_ctx.record_rin_speech(addressed_user=canonical_id)
-        self._mood.update_from_interaction(ctx.current_tone)
-        try:
-            if hasattr(self.mem_store, '_conn'):
-                from runtime.mood import save_mood
-                save_mood(self.mem_store._conn, self._mood)
-        except Exception:
-            pass
-
-        # Post-processing: session history (no text channel echo for voice replies)
-        _add_turn(canonical_id, text, clean_reply)
-
-        # Training data collection (streaming voice path) — background thread
-        if TRAINING_DATA_ENABLED and clean_reply:
-            _ts_uid, _ts_text, _ts_reply = canonical_id, text, clean_reply
-            _ts_prompt = sys_prompt
-            _ts_tone = ctx.current_tone.name if ctx.current_tone else ""
-            _ts_latency = meta.get("local_s", 0.0)
-            def _bg_training_stream():
-                try:
-                    _tc = get_training_collector()
-                    _conv = _tc.start_conversation(
-                        user_id=_ts_uid, system_prompt=_ts_prompt,
-                    )
-                    _tc.add_user_message(_conv.conversation_id, _ts_text)
-                    _tc.add_assistant_message(
-                        _conv.conversation_id, _ts_reply,
-                        brain_source="local/stream",
-                        emotional_tone=_ts_tone, latency_s=_ts_latency,
-                    )
-                    _tc.save_conversation(_conv.conversation_id)
-                    _fm = get_feedback_manager()
-                    _fm.record_turn(
-                        user_id=_ts_uid, user_text=_ts_text,
-                        assistant_text=_ts_reply, system_prompt=_ts_prompt,
-                        brain_source="local/stream",
-                        conversation_id=_conv.conversation_id,
-                    )
-                except Exception as _te:
-                    print(f"[TRAINING] stream collect error: {_te}")
-            threading.Thread(target=_bg_training_stream, daemon=True).start()
-
-        # Trigger memory write in background (same as process_text_turn)
-        if MEMORY_ENABLED and state.memory_write_enabled:
-            _mem_call_local = self.call_local
-            _mem_store = self.mem_store
-            _mem_user_id = state.user_id
-            _mem_user_text = text
-            _mem_assistant_text = clean_reply
-            _mem_canonical = canonical_id
-
-            def _mem_write():
-                try:
-                    from memory.decider import decide_and_write_memory
-
-                    def _decider_call(convo_text: str, sys_prompt: str) -> str:
-                        meta2: dict = {}
-                        return _mem_call_local(convo_text, sys_prompt, meta2)
-
-                    result = decide_and_write_memory(
-                        store=_mem_store,
-                        user_id=_mem_user_id,
-                        user_text=_mem_user_text,
-                        assistant_text=_mem_assistant_text,
-                        decider_call=_decider_call,
-                        decider_source="local",
-                        allow_store_assistant_commitments=True,
-                        user_display_name=_mem_canonical,
-                    )
-                    wrote = result.get("wrote", 0)
-                    if wrote > 0:
-                        print(f"\n[MEMORY] wrote={wrote} items={result.get('written')}")
-                    elif result.get("errors"):
-                        print(f"[STREAM] memory decider errors: {result.get('errors')}")
-                except Exception as e:
-                    print(f"[STREAM] memory write error: {e}")
-            threading.Thread(target=_mem_write, daemon=True).start()
-
+    def speak_text(self, text: str) -> bool:
+        """Synthesize ``text`` and queue it for voice playback. Thread-safe."""
+        if not self._tts_enabled or not text:
+            return False
+        wav = self._synthesize_to_wav(text)
+        if not wav:
+            return False
+        self._tts_queue.put(wav)
+        self._group_ctx.record_rin_speech()
         return True
 
-    def _synthesize_to_wav(self, text: str, tone: Optional["EmotionalTone"] = None) -> Optional[str]:
-        try:
-            from audio.ssml import wrap_ssml_enhanced
-            out_dir = Path("discord_tts")
-            out_dir.mkdir(parents=True, exist_ok=True)
-            filename = f"tts_{int(time.time() * 1000)}.wav"
-            out_path = out_dir / filename
-            audio_config = speechsdk.audio.AudioOutputConfig(filename=str(out_path))
-            synth = speechsdk.SpeechSynthesizer(
-                speech_config=self._speech_config,
-                audio_config=audio_config,
-            )
-            if tone is not None:
-                ssml = wrap_ssml_enhanced(
-                    text, tone, AZURE_VOICE,
-                    mood_energy=self._mood.energy,
-                    mood_valence=self._mood.valence,
-                )
-                result = synth.speak_ssml_async(ssml).get()
+    def deliver_briefing(self, *, canonical_id: str, discord_user_id: str,
+                         via_dm: bool) -> None:
+        """Build the requester's briefing (forced) and deliver it.
+
+        Spoken in the voice channel by default; DM'd when ``via_dm``. Called
+        from worker threads and from the !briefing command (via to_thread).
+        """
+        from runtime.briefing import build_daily_briefing
+        briefing = build_daily_briefing(
+            mem_store=self.mem_store,
+            reminder_store=self._reminder_store,
+            user_id=canonical_id,
+            force=True,
+        )
+        if not briefing:
+            no_news = "Nothing new to brief you on today, honestly."
+            if via_dm:
+                self._dm_user(discord_user_id, no_news)
             else:
-                result = synth.speak_text_async(text).get()
-            if result.reason != speechsdk.ResultReason.SynthesizingAudioCompleted:
-                return None
-            return str(out_path)
-        except Exception:
+                self.speak_text(no_news)
+            return
+        print(f"[BRIEFING] (requested, dm={via_dm}) {briefing}")
+        if via_dm:
+            self._dm_user(discord_user_id, briefing)
+            self.speak_text("Sent it to your DMs.")
+        else:
+            self.speak_text(briefing)
+
+    def _synthesize_to_wav(self, text: str, tone=None) -> Optional[str]:
+        """Synthesize text to a WAV file via the shared Azure TTS helper.
+
+        ``tone`` accepts an EmotionalTone, its name as a string (what
+        StreamingSentenceCallback passes), or None for plain synthesis.
+        """
+        try:
+            from audio.azure_tts import synthesize_to_wav_file
+            return synthesize_to_wav_file(
+                self._speech_config,
+                text,
+                Path("discord_tts"),
+                voice=AZURE_VOICE,
+                tone=tone,
+                mood_energy=self._mood.energy,
+                mood_valence=self._mood.valence,
+            )
+        except Exception as e:
+            print(f"[TTS] _synthesize_to_wav error: {e}")
             return None
 
     def _process_tts(self) -> None:
@@ -1870,12 +1447,17 @@ class DiscordVoiceRouter(voice_recv.AudioSink):
         self._music_queue.put("STOP")
 
 
-_states: Dict[str, RuntimeState] = {}
 _voice_router_by_guild: Dict[int, "DiscordVoiceRouter"] = {}
 _discord_stt: Optional[FasterWhisperSTT] = None
 _discord_stt_ready = threading.Event()
 _discord_stt_lock = threading.Lock()
 _discord_stt_error: Optional[str] = None
+
+# Serializes stateful (begin_turn / append / commit) interactions with the
+# shared FasterWhisperSTT. Voice routers run one per guild, and the Whisper
+# model itself is not re-entrant, so without this lock two concurrent guild
+# turns could interleave frames into each other's transcripts.
+_discord_stt_turn_lock = threading.Lock()
 
 
 def _start_discord_stt_async() -> None:
@@ -1912,20 +1494,6 @@ def _start_discord_stt_async() -> None:
         threading.Thread(target=_init, daemon=True).start()
 
 
-def get_state_for_canonical(canonical_id: str) -> RuntimeState:
-    state = _states.get(canonical_id)
-    if state is None:
-        state = RuntimeState(
-            user_id=canonical_id,
-            stt_mode=DEFAULT_STT_MODE,
-            chat_mode=DEFAULT_CHAT_MODE,
-            memory_write_enabled=True,
-            memory_read_enabled=True,
-        )
-        _states[canonical_id] = state
-    return state
-
-
 intents = discord.Intents.default()
 intents.message_content = True
 intents.messages = True
@@ -1938,17 +1506,10 @@ bot = commands.Bot(command_prefix=DISCORD_COMMAND_PREFIX, intents=intents, help_
 @bot.event
 async def on_ready():
     print(f"[DISCORD] Logged in as {bot.user}")
-    # Clean up stale TTS wav files from previous sessions
-    _tts_dir = Path("discord_tts")
-    if _tts_dir.is_dir():
-        _stale = list(_tts_dir.glob("tts_*.wav"))
-        if _stale:
-            for f in _stale:
-                try:
-                    f.unlink()
-                except Exception:
-                    pass
-            print(f"[TTS] cleaned up {len(_stale)} stale wav files from discord_tts/")
+    # Clean up stale TTS wav files from previous sessions (audit REF-3 —
+    # shared helper used by both CLI and Discord).
+    from runtime.audio_cleanup import cleanup_flat_tts_dir as _cleanup_flat
+    _cleanup_flat(Path("discord_tts"), label="discord_tts")
     if torch is not None:
         try:
             print(f"[CUDA] available={torch.cuda.is_available()} cuda={torch.version.cuda}")
@@ -1964,6 +1525,15 @@ async def on_ready():
         print("[OLLAMA] ps unavailable")
     session_log._init_session_log()
 
+    # Run the disk retention sweep once at startup, then schedule a daily
+    # background sweep so a long-running bot doesn't accumulate stale
+    # screenshots / training conversation snapshots / archived logs.
+    try:
+        from runtime.retention import start_daily_sweep_thread
+        start_daily_sweep_thread()
+    except Exception as exc:
+        print(f"[RETENTION] startup sweep skipped: {exc}")
+
     # Rebuild RAG index for all users on startup so confirmed memories are searchable
     # even after a ChromaDB directory reset.
     def _startup_rag_rebuild():
@@ -1977,90 +1547,45 @@ async def on_ready():
             print(f"[RAG] startup rebuild error: {e}")
     threading.Thread(target=_startup_rag_rebuild, daemon=True).start()
 
-    if OLLAMA_IDLE_UNLOAD_SECONDS > 0:
-        def _idle_monitor():
-            cfg = OllamaConfig(
+    _ollama_coord.register_process_lifecycle(
+        OllamaConfig(
+            host=OLLAMA_HOST,
+            model=LOCAL_MODEL_NAME,
+            auto_start=OLLAMA_AUTO_START,
+            auto_pull=OLLAMA_AUTO_PULL,
+            keep_alive=OLLAMA_KEEP_ALIVE or None,
+            num_ctx=OLLAMA_NUM_CTX,
+        ),
+        extra_unload_configs=[
+            OllamaConfig(
                 host=OLLAMA_HOST,
-                model=LOCAL_MODEL_NAME,
-                auto_start=OLLAMA_AUTO_START,
-                auto_pull=OLLAMA_AUTO_PULL,
-            )
-            while True:
-                time.sleep(10.0)
-                if _ollama_coord.model_loaded and _ollama_coord.idle_seconds >= float(OLLAMA_IDLE_UNLOAD_SECONDS):
-                    unload_model(cfg)
-                    _ollama_coord.mark_unloaded()
-        threading.Thread(target=_idle_monitor, daemon=True).start()
+                model=LOCAL_VISION_MODEL,
+                auto_start=False,
+                auto_pull=False,
+                keep_alive=OLLAMA_KEEP_ALIVE or None,
+                num_ctx=OLLAMA_NUM_CTX,
+            ),
+        ],
+        idle_unload_seconds=int(OLLAMA_IDLE_UNLOAD_SECONDS),
+        warmup_lock=_ollama_warm_lock,
+    )
 
-    # --- Screen awareness background thread ---
-    global _screen_ctx_discord, _game_mode_active
-    _game_mode_active = SCREEN_GAME_MODE
-    _screen_stop_discord = threading.Event()
+    # --- Screen awareness background thread (audit REF-3 — shared starter) ---
+    global _screen_ctx_discord
+    _FLAGS.game_mode_active = bool(SCREEN_GAME_MODE)
     if SCREEN_AWARENESS_ENABLED and SCREEN_AWARENESS_IN_DISCORD:
-        try:
-            from runtime.screen_awareness import ScreenContext, screen_awareness_loop
-            from tools.builtins import set_screen_context
-            _screen_ctx_discord = ScreenContext()
-            set_screen_context(_screen_ctx_discord)
-
-            def _screen_thread_discord():
-                screen_awareness_loop(
-                    context=_screen_ctx_discord,
-                    capture_interval_sec=SCREEN_CAPTURE_INTERVAL_SEC,
-                    change_threshold=SCREEN_CHANGE_THRESHOLD,
-                    vision_model=SCREEN_VISION_MODEL,
-                    vision_backend=SCREEN_VISION_BACKEND,
-                    ollama_host=OLLAMA_HOST,
-                    ollama_coordinator=_ollama_coord,
-                    stop_event=_screen_stop_discord,
-                    game_mode_fn=lambda: _game_mode_active,
-                    game_capture_sec=SCREEN_GAME_CAPTURE_SEC,
-                    game_vision_backend=SCREEN_GAME_VISION_BACKEND,
-                    vision_model_cloud=SCREEN_VISION_MODEL_CLOUD,
-                )
-
-            threading.Thread(target=_screen_thread_discord, daemon=True).start()
-            print(f"[SCREEN] Screen awareness started (Discord, model={SCREEN_VISION_MODEL}, backend={SCREEN_VISION_BACKEND}).")
-        except Exception as _screen_err:
-            print(f"[SCREEN] Screen awareness not available (Discord): {_screen_err}")
-
-
-def _build_tools() -> Optional[ToolExecutor]:
-    if not TOOLS_ENABLED:
-        return None
-    tool_registry = build_default_registry()
-    tool_audit = ToolAuditLogger(log_dir=Path(TOOLS_AUDIT_DIR))
-    session_log._cleanup_logs(
-        TOOLS_AUDIT_DIR,
-        prefix="tool_calls_",
-        max_age_days=LOG_RETENTION_DAYS,
-        max_files=LOG_MAX_FILES,
-        archive_enabled=LOG_ARCHIVE_ENABLED,
-        archive_dir=LOG_ARCHIVE_DIR,
-    )
-    perms = default_permissions(Path(__file__).resolve().parent)
-    if TOOLS_ALLOW_DELETE:
-        perms = ToolPermissions(
-            allowed_read_roots=perms.allowed_read_roots,
-            allowed_write_roots=perms.allowed_write_roots,
-            allow_delete=True,
-            max_total_arg_bytes=perms.max_total_arg_bytes,
+        from runtime.screen_thread import start_screen_awareness_thread as _start_screen
+        _screen_ctx_discord, _ = _start_screen(
+            ollama_host=OLLAMA_HOST,
+            ollama_coordinator=_ollama_coord,
+            stop_event=_screen_stop_discord,
+            game_mode_fn=lambda: _FLAGS.game_mode_active,
+            label="Discord",
         )
-    return ToolExecutor(
-        registry=tool_registry,
-        permissions=perms,
-        audit_logger=tool_audit,
-        rate_limit_per_minute=TOOLS_RATE_LIMIT_PER_MIN if TOOLS_RATE_LIMIT_PER_MIN > 0 else None,
-        cooldowns={
-            "generate_image": TOOL_COOLDOWN_HEAVY_SECONDS,
-            "analyze_screenshot": TOOL_COOLDOWN_HEAVY_SECONDS,
-            "analyze_image": TOOL_COOLDOWN_HEAVY_SECONDS,
-        },
-    )
 
 
 mem_store = get_memory_store(backend=MEMORY_BACKEND, root_dir=MEMORY_DB_DIR, sqlite_path=MEMORY_SQLITE_PATH)
-tool_executor = _build_tools()
+tool_executor = build_tool_executor(workspace_root=Path(__file__).resolve().parent)
 
 voice_store: Optional[VoiceProfileStore] = None
 voice_recognizer: Optional[VoiceRecognizer] = None
@@ -2073,24 +1598,17 @@ if VOICE_ID_ENABLED:
         device=VOICE_EMBED_DEVICE,
     )
 
-brain_knobs = BrainKnobs(
-    force_openai_words=ROUTER_FORCE_OPENAI_WORDS,
-    local_max_chars=ROUTER_LOCAL_MAX_CHARS,
-    ollama_host=OLLAMA_HOST,
-    local_model_name=LOCAL_MODEL_NAME,
-    ollama_auto_start=OLLAMA_AUTO_START,
-    ollama_auto_pull=OLLAMA_AUTO_PULL,
-    ollama_keep_alive=OLLAMA_KEEP_ALIVE or None,
-    ollama_num_ctx=OLLAMA_NUM_CTX,
-    ollama_temperature=OLLAMA_TEMPERATURE,
-    ollama_repeat_penalty=OLLAMA_REPEAT_PENALTY,
-    openai_chat_model=OPENAI_CHAT_MODEL,
-    openai_store=OPENAI_STORE,
-    local_vision_model=LOCAL_VISION_MODEL,
-    fallback_to_cloud=BRAIN_FALLBACK_TO_CLOUD,
-    print_router_debug=PRINT_ROUTER_DEBUG,
-)
+brain_knobs = build_brain_knobs_from_config()
 call_local, call_openai, call_local_stream, call_openai_stream, call_local_vision = build_brain_callers(knobs=brain_knobs)
+
+# Audit REF-3: now that ``call_local`` is bound, swap the placeholder for
+# the real warmup callable. ``main.py`` does the equivalent inline.
+from runtime.ollama_warmup import make_ollama_warmup as _make_ollama_warmup  # noqa: E402
+_maybe_warm_ollama = _make_ollama_warmup(
+    coordinator=_ollama_coord,
+    warm_lock=_ollama_warm_lock,
+    call_local=call_local,
+)
 
 
 @bot.command(name="join")
@@ -2115,6 +1633,7 @@ async def join(ctx: commands.Context):
         call_local=call_local,
         call_openai=call_openai,
         call_local_stream=call_local_stream,
+        call_openai_stream=call_openai_stream,
     )
     vc.listen(sink)
     if ctx.guild:
@@ -2145,19 +1664,25 @@ async def join_sleep(ctx: commands.Context):
         call_local=call_local,
         call_openai=call_openai,
         call_local_stream=call_local_stream,
+        call_openai_stream=call_openai_stream,
     )
     sink.set_sleeping(True)
     vc.listen(sink)
     if ctx.guild:
         _voice_router_by_guild[int(ctx.guild.id)] = sink
-    await ctx.send(f"Sleeping in {channel.name}. Logging is {'on' if _sleep_log_enabled else 'off'}.")
+    await ctx.send(f"Sleeping in {channel.name}. Logging is {'on' if _FLAGS.sleep_log_enabled else 'off'}.")
 
 
 @bot.command(name="leave")
 async def leave(ctx: commands.Context):
     if ctx.voice_client:
         if ctx.guild:
-            _voice_router_by_guild.pop(int(ctx.guild.id), None)
+            sink = _voice_router_by_guild.pop(int(ctx.guild.id), None)
+            if sink is not None:
+                try:
+                    sink.cleanup()
+                except Exception as e:
+                    print(f"[DISCORD] router cleanup failed on leave: {e}")
         await ctx.voice_client.disconnect()
         await ctx.send("Disconnected.")
 
@@ -2329,525 +1854,89 @@ async def on_raw_reaction_add(payload: discord.RawReactionActionEvent):
     fm.rate_message(payload.message_id, rating, user_id=canonical_id)
 
 
-@bot.command(name="voice_enroll")
-async def voice_enroll(ctx: commands.Context):
-    if not (voice_store and voice_recognizer and voice_recognizer.is_ready()):
-        await ctx.send("Voice enrollment isn't available right now.")
-        return
-    if not ctx.voice_client:
-        await ctx.send("I need to be in a voice channel first. Use !join.")
-        return
-    if not ctx.author.voice or not ctx.author.voice.channel:
-        await ctx.send("Join a voice channel first.")
-        return
+# Voice-enrollment commands (voice_enroll/voice_cancel) live in
+# discord_app.commands_voice_enroll. The capture loop itself stays
+# inside DiscordVoiceRouter (audit REF-1).
+register_voice_enroll_commands(
+    bot,
+    voice_store=voice_store,
+    voice_recognizer=voice_recognizer,
+)
+
+
+# Identity-link commands (link_voice/link_me/link_user/link_name/
+# link_user_name/link_user_id/link_confirm/link_user_confirm/
+# link_user_confirm_id/merge_memfiles/merge_memfiles_purge/
+# relabel_canonical/unlink_me) live in discord_app.commands_link.
+register_link_commands(bot, mem_store=mem_store, voice_store=voice_store)
+
+
+# NOTE: ``repair_memfiles`` and ``repair_memfiles_debug`` admin commands were
+# removed — see audit §4. They wrapped JSONL-era helpers that always returned
+# zero on the SQLite backend (the only backend now).
+
+
+# Memory + summary admin commands (split_memfile / inspect_memfile /
+# cleanup_memdb / today_summaries_all) live in discord_app.commands_admin.
+register_admin_commands(
+    bot,
+    mem_store=mem_store,
+    send_long_message=_send_discord_message,
+)
+
+
+# Mode-toggle commands (sleep_log_on/off, gamemode) live in
+# discord_app.commands_modes. They flip the FLAGS singleton in
+# discord_app.runtime_flags so the voice router + screen-awareness
+# thread see the change.
+register_mode_commands(bot)
+
+# Info commands (whoami, help) live in discord_app.commands_info.
+register_info_commands(bot, send_long_message=_send_discord_message)
+
+# Mini-games (!trivia, !wyr, !20q) live in discord_app.games — LLM-driven
+# party games on the local model.
+from discord_app.games import register_game_commands
+register_game_commands(bot, call_llm=call_local)
+
+
+@bot.command(name="briefing")
+async def briefing_cmd(ctx: commands.Context, mode: str = "dm"):
+    """On-request daily briefing. ``!briefing`` DMs it; ``!briefing say``
+    speaks it in the active voice session instead."""
     canonical_id = IDENTITY.resolve(transport="discord", discord_user_id=str(ctx.author.id))
-    state = get_state_for_canonical(canonical_id)
-    state.pending_voice_enroll = {
-        "embeddings": [],
-        "remaining": VOICE_ENROLL_PHRASES,
-        "stage": "discord_capture",
-        "name": ctx.author.display_name or str(ctx.author.id),
-    }
-    await ctx.send(f"Voice enrollment started. Please say {VOICE_ENROLL_PHRASES} phrases.")
+    router = _voice_router_by_guild.get(int(ctx.guild.id)) if ctx.guild else None
+    say = mode.strip().lower() in ("say", "speak", "voice")
 
-
-@bot.command(name="voice_cancel")
-async def voice_cancel(ctx: commands.Context):
-    canonical_id = IDENTITY.resolve(transport="discord", discord_user_id=str(ctx.author.id))
-    state = get_state_for_canonical(canonical_id)
-    state.pending_voice_enroll = None
-    await ctx.send("Voice enrollment cancelled.")
-
-
-@bot.command(name="link_voice")
-async def link_voice(ctx: commands.Context, source: str):
-    if str(ctx.author.id) not in ADMIN_USER_IDS:
-        await ctx.send("That command is restricted.")
-        return
-    if not voice_store:
-        await ctx.send("Voice store not available.")
-        return
-    source_id = source.strip()
-    prof = voice_store._profiles.get(source_id)
-    if not prof:
-        prof = voice_store.find_by_name(source_id)
-    if not prof:
-        await ctx.send("I couldn't find that voice profile.")
-        return
-    if _is_protected_canonical(prof.user_id) and str(ctx.author.id) not in ADMIN_USER_IDS:
-        await ctx.send("That profile is protected.")
-        return
-    existing = IDENTITY.get_alias(f"discord:{ctx.author.id}")
-    if existing and existing != prof.user_id and not _check_link_confirm(str(ctx.author.id), prof.user_id):
-        _set_link_confirm(str(ctx.author.id), prof.user_id)
-        await ctx.send(f"Your Discord ID is already linked to '{existing}'. Run !link_confirm to replace it.")
-        return
-    try:
-        IDENTITY.link_discord_to_canonical(str(ctx.author.id), prof.user_id)
-        IDENTITY.link_local_to_canonical(prof.user_id, prof.user_id)
-        await ctx.send(f"Linked your Discord ID to voice profile '{prof.user_id}'.")
-    except Exception as e:
-        await ctx.send(f"Link failed: {e}")
-
-
-@bot.command(name="link_me")
-async def link_me(ctx: commands.Context, source: str):
-    if not voice_store:
-        await ctx.send("Voice store not available.")
-        return
-    source_id = source.strip()
-    prof = voice_store._profiles.get(source_id)
-    if not prof:
-        prof = voice_store.find_by_name(source_id)
-    if not prof:
-        await ctx.send("I couldn't find that voice profile.")
-        return
-    if _is_protected_canonical(prof.user_id) and str(ctx.author.id) not in ADMIN_USER_IDS:
-        await ctx.send("That profile is protected.")
-        return
-    existing = IDENTITY.get_alias(f"discord:{ctx.author.id}")
-    if existing and existing != prof.user_id and not _check_link_confirm(str(ctx.author.id), prof.user_id):
-        _set_link_confirm(str(ctx.author.id), prof.user_id)
-        await ctx.send(f"Your Discord ID is already linked to '{existing}'. Run !link_confirm to replace it.")
-        return
-    IDENTITY.link_discord_to_canonical(str(ctx.author.id), prof.user_id)
-    IDENTITY.link_local_to_canonical(prof.user_id, prof.user_id)
-    await ctx.send(f"Linked your Discord ID to voice profile '{prof.user_id}'.")
-
-
-@bot.command(name="link_user")
-async def link_user(ctx: commands.Context, member: discord.Member, source: str):
-    if str(ctx.author.id) not in ADMIN_USER_IDS:
-        await ctx.send("That command is restricted.")
-        return
-    if not voice_store:
-        await ctx.send("Voice store not available.")
-        return
-    source_id = source.strip()
-    prof = voice_store._profiles.get(source_id)
-    if not prof:
-        prof = voice_store.find_by_name(source_id)
-    if not prof:
-        await ctx.send("I couldn't find that voice profile.")
-        return
-    if _is_protected_canonical(prof.user_id) and str(ctx.author.id) not in ADMIN_USER_IDS:
-        await ctx.send("That profile is protected.")
-        return
-    existing = IDENTITY.get_alias(f"discord:{member.id}")
-    if existing and existing != prof.user_id and not _check_link_confirm(str(ctx.author.id), f"{member.id}:{prof.user_id}"):
-        _set_link_confirm(str(ctx.author.id), f"{member.id}:{prof.user_id}")
-        await ctx.send(f"{member.display_name} is already linked to '{existing}'. Run !link_user_confirm @{member.display_name} to replace it.")
-        return
-    IDENTITY.link_discord_to_canonical(str(member.id), prof.user_id)
-    IDENTITY.link_local_to_canonical(prof.user_id, prof.user_id)
-    await ctx.send(f"Linked {member.display_name} to voice profile '{prof.user_id}'.")
-
-
-@bot.command(name="link_name")
-async def link_name(ctx: commands.Context, *, canonical: str):
-    canonical_id = _normalize_canonical_id(canonical)
-    if not canonical_id:
-        await ctx.send("Provide a canonical name, e.g. !link_name alice")
-        return
-    if _is_protected_canonical(canonical_id) and str(ctx.author.id) not in ADMIN_USER_IDS:
-        await ctx.send("That profile is protected.")
-        return
-    existing = IDENTITY.get_alias(f"discord:{ctx.author.id}")
-    if existing and existing == canonical_id:
-        source_id = f"discord:{ctx.author.id}"
-        merged = mem_store.merge_user_files(source_id, canonical_id, keep_source=True)
-        msg = f"You're already linked to '{canonical_id}'."
-        if merged:
-            msg += " Merged existing Discord memory into canonical."
-        await ctx.send(msg)
-        return
-    if existing and existing != canonical_id and not _check_link_confirm(str(ctx.author.id), canonical_id):
-        _set_link_confirm(str(ctx.author.id), canonical_id)
-        await ctx.send(f"You're already linked to '{existing}'. Run !link_confirm to replace it.")
-        return
-    prev = IDENTITY.resolve(transport="discord", discord_user_id=str(ctx.author.id))
-    IDENTITY.link_discord_to_canonical(str(ctx.author.id), canonical_id)
-    if prev and prev != canonical_id:
-        mem_store.merge_user_files(prev, canonical_id, keep_source=True)
-    await ctx.send(f"Linked your Discord ID to '{canonical_id}'.")
-
-
-@bot.command(name="link_user_name")
-async def link_user_name(ctx: commands.Context, member: discord.Member, *, canonical: str):
-    if str(ctx.author.id) not in ADMIN_USER_IDS:
-        await ctx.send("That command is restricted.")
-        return
-    canonical_id = _normalize_canonical_id(canonical)
-    if not canonical_id:
-        await ctx.send("Provide a canonical name, e.g. !link_user_name @member alice")
-        return
-    if _is_protected_canonical(canonical_id) and str(ctx.author.id) not in ADMIN_USER_IDS:
-        await ctx.send("That profile is protected.")
-        return
-    existing = IDENTITY.get_alias(f"discord:{member.id}")
-    if existing and existing == canonical_id:
-        source_id = f"discord:{member.id}"
-        merged = mem_store.merge_user_files(source_id, canonical_id, keep_source=True)
-        msg = f"{member.display_name} is already linked to '{canonical_id}'."
-        if merged:
-            msg += " Merged existing Discord memory into canonical."
-        await ctx.send(msg)
-        return
-    if existing and existing != canonical_id and not _check_link_confirm(str(ctx.author.id), f"{member.id}:{canonical_id}"):
-        _set_link_confirm(str(ctx.author.id), f"{member.id}:{canonical_id}")
-        await ctx.send(f"{member.display_name} is already linked to '{existing}'. Run !link_user_confirm @{member.display_name} to replace it.")
-        return
-    prev = IDENTITY.resolve(transport="discord", discord_user_id=str(member.id))
-    IDENTITY.link_discord_to_canonical(str(member.id), canonical_id)
-    source_id = f"discord:{member.id}"
-    if source_id != canonical_id:
-        mem_store.merge_user_files(source_id, canonical_id, keep_source=True)
-    elif prev and prev != canonical_id:
-        mem_store.merge_user_files(prev, canonical_id, keep_source=True)
-    await ctx.send(f"Linked {member.display_name} to '{canonical_id}'.")
-
-
-@bot.command(name="link_user_id")
-async def link_user_id(ctx: commands.Context, discord_id: str, *, canonical: str):
-    if str(ctx.author.id) not in ADMIN_USER_IDS:
-        await ctx.send("That command is restricted.")
-        return
-    raw_id = (discord_id or "").strip()
-    if not raw_id.isdigit():
-        await ctx.send("Provide a numeric Discord user ID, e.g. !link_user_id 1234567890 alice")
-        return
-    canonical_id = _normalize_canonical_id(canonical)
-    if not canonical_id:
-        await ctx.send("Provide a canonical name, e.g. !link_user_id 1234567890 alice")
-        return
-    if _is_protected_canonical(canonical_id) and str(ctx.author.id) not in ADMIN_USER_IDS:
-        await ctx.send("That profile is protected.")
-        return
-    existing = IDENTITY.get_alias(f"discord:{raw_id}")
-    if existing and existing == canonical_id:
-        source_id = f"discord:{raw_id}"
-        merged = mem_store.merge_user_files(source_id, canonical_id, keep_source=True)
-        msg = f"discord:{raw_id} is already linked to '{canonical_id}'."
-        if merged:
-            msg += " Merged existing Discord memory into canonical."
-        await ctx.send(msg)
-        return
-    if existing and existing != canonical_id and not _check_link_confirm(str(ctx.author.id), f"{raw_id}:{canonical_id}"):
-        _set_link_confirm(str(ctx.author.id), f"{raw_id}:{canonical_id}")
-        await ctx.send(f"That Discord ID is already linked to '{existing}'. Run !link_user_confirm_id {raw_id} to replace it.")
-        return
-    prev = IDENTITY.resolve(transport="discord", discord_user_id=str(raw_id))
-    IDENTITY.link_discord_to_canonical(str(raw_id), canonical_id)
-    source_id = f"discord:{raw_id}"
-    if source_id != canonical_id:
-        mem_store.merge_user_files(source_id, canonical_id, keep_source=True)
-    elif prev and prev != canonical_id:
-        mem_store.merge_user_files(prev, canonical_id, keep_source=True)
-    await ctx.send(f"Linked discord:{raw_id} to '{canonical_id}'.")
-
-
-@bot.command(name="link_confirm")
-async def link_confirm(ctx: commands.Context):
-    pending = _pending_link_confirm.get(str(ctx.author.id))
-    if not pending:
-        await ctx.send("No pending link to confirm.")
-        return
-    canon, exp = pending
-    if time.time() > exp:
-        _pending_link_confirm.pop(str(ctx.author.id), None)
-        await ctx.send("Link confirmation expired. Run link again.")
-        return
-    target = _normalize_canonical_id(canon)
-    prev = IDENTITY.resolve(transport="discord", discord_user_id=str(ctx.author.id))
-    IDENTITY.link_discord_to_canonical(str(ctx.author.id), target)
-    source_id = f"discord:{ctx.author.id}"
-    if source_id != target:
-        mem_store.merge_user_files(source_id, target, keep_source=True)
-    elif prev and prev != target:
-        mem_store.merge_user_files(prev, target, keep_source=True)
-    await ctx.send(f"Link updated to '{target}'.")
-
-
-@bot.command(name="link_user_confirm")
-async def link_user_confirm(ctx: commands.Context, member: discord.Member):
-    if str(ctx.author.id) not in ADMIN_USER_IDS:
-        await ctx.send("That command is restricted.")
-        return
-    token = f"{member.id}:"
-    pending = _pending_link_confirm.get(str(ctx.author.id))
-    if not pending:
-        await ctx.send("No pending link to confirm.")
-        return
-    canon, exp = pending
-    if time.time() > exp:
-        _pending_link_confirm.pop(str(ctx.author.id), None)
-        await ctx.send("Link confirmation expired. Run link again.")
-        return
-    if not canon.startswith(token):
-        await ctx.send("Pending link does not match that user.")
-        return
-    target = _normalize_canonical_id(canon.split(":", 1)[1])
-    prev = IDENTITY.resolve(transport="discord", discord_user_id=str(member.id))
-    IDENTITY.link_discord_to_canonical(str(member.id), target)
-    source_id = f"discord:{member.id}"
-    if source_id != target:
-        mem_store.merge_user_files(source_id, target, keep_source=True)
-    elif prev and prev != target:
-        mem_store.merge_user_files(prev, target, keep_source=True)
-    await ctx.send(f"Link updated for {member.display_name} to '{target}'.")
-
-
-@bot.command(name="link_user_confirm_id")
-async def link_user_confirm_id(ctx: commands.Context, discord_id: str):
-    if str(ctx.author.id) not in ADMIN_USER_IDS:
-        await ctx.send("That command is restricted.")
-        return
-    raw_id = (discord_id or "").strip()
-    if not raw_id.isdigit():
-        await ctx.send("Provide a numeric Discord user ID, e.g. !link_user_confirm_id 1234567890")
-        return
-    token = f"{raw_id}:"
-    pending = _pending_link_confirm.get(str(ctx.author.id))
-    if not pending:
-        await ctx.send("No pending link to confirm.")
-        return
-    canon, exp = pending
-    if time.time() > exp:
-        _pending_link_confirm.pop(str(ctx.author.id), None)
-        await ctx.send("Link confirmation expired. Run link again.")
-        return
-    if not canon.startswith(token):
-        await ctx.send("Pending link does not match that user.")
-        return
-    target = canon.split(":", 1)[1]
-    target = _normalize_canonical_id(target)
-    prev = IDENTITY.resolve(transport="discord", discord_user_id=str(raw_id))
-    IDENTITY.link_discord_to_canonical(str(raw_id), target)
-    source_id = f"discord:{raw_id}"
-    if source_id != target:
-        mem_store.merge_user_files(source_id, target, keep_source=True)
-    elif prev and prev != target:
-        mem_store.merge_user_files(prev, target, keep_source=True)
-    await ctx.send(f"Link updated for discord:{raw_id} to '{target}'.")
-
-
-@bot.command(name="merge_memfiles")
-async def merge_memfiles(ctx: commands.Context, from_user: str, to_user: str):
-    if str(ctx.author.id) not in ADMIN_USER_IDS:
-        await ctx.send("That command is restricted.")
-        return
-    raw_from = _normalize_discord_id(from_user)
-    from_id = f"discord:{raw_from}" if raw_from else _normalize_canonical_id(from_user)
-    to_id = _normalize_canonical_id(to_user)
-    if not from_id or not to_id:
-        await ctx.send("Usage: !merge_memfiles <from_user_id> <to_user_id>")
-        return
-    ok = mem_store.merge_user_files(from_id, to_id, keep_source=True)
-    if ok:
-        await ctx.send(f"Merged memories from '{from_id}' into '{to_id}'.")
-    else:
-        await ctx.send("Merge failed (source file missing or same target).")
-
-
-@bot.command(name="merge_memfiles_purge")
-async def merge_memfiles_purge(ctx: commands.Context, from_user: str, to_user: str):
-    if str(ctx.author.id) not in ADMIN_USER_IDS:
-        await ctx.send("That command is restricted.")
-        return
-    raw_from = _normalize_discord_id(from_user)
-    from_id = f"discord:{raw_from}" if raw_from else _normalize_canonical_id(from_user)
-    to_id = _normalize_canonical_id(to_user)
-    if not from_id or not to_id:
-        await ctx.send("Usage: !merge_memfiles_purge <from_user_id> <to_user_id>")
-        return
-    ok = mem_store.merge_user_files(from_id, to_id, keep_source=False)
-    if ok:
-        await ctx.send(f"Merged and removed source: '{from_id}' → '{to_id}'.")
-    else:
-        await ctx.send("Merge failed (source file missing or same target).")
-
-
-@bot.command(name="relabel_canonical")
-async def relabel_canonical(ctx: commands.Context, old_id: str, new_id: str):
-    if str(ctx.author.id) not in ADMIN_USER_IDS:
-        await ctx.send("That command is restricted.")
-        return
-    old_canon = _normalize_canonical_id(old_id)
-    new_canon = _normalize_canonical_id(new_id)
-    if not old_canon or not new_canon:
-        await ctx.send("Usage: !relabel_canonical <old_id> <new_id>")
-        return
-    if _is_protected_canonical(old_canon) and str(ctx.author.id) not in ADMIN_USER_IDS:
-        await ctx.send("That profile is protected.")
-        return
-    if _is_protected_canonical(new_canon) and str(ctx.author.id) not in ADMIN_USER_IDS:
-        await ctx.send("That profile is protected.")
-        return
-    changed = IDENTITY.rename_canonical(old_canon, new_canon)
-    mem_store.merge_user_files(old_canon, new_canon, keep_source=True)
-    await ctx.send(f"Relabeled canonical '{old_canon}' → '{new_canon}'. Aliases updated: {changed}.")
-
-
-@bot.command(name="unlink_me")
-async def unlink_me(ctx: commands.Context):
-    IDENTITY.unlink_discord(str(ctx.author.id))
-    await ctx.send("Your Discord ID has been unlinked.")
-
-
-@bot.command(name="repair_memfiles")
-async def repair_memfiles(ctx: commands.Context):
-    if str(ctx.author.id) not in ADMIN_USER_IDS:
-        await ctx.send("That command is restricted.")
-        return
-    moved = mem_store.repair_legacy_filenames()
-    await ctx.send(f"Memory file repair complete. Files fixed: {moved}")
-
-
-@bot.command(name="repair_memfiles_debug")
-async def repair_memfiles_debug(ctx: commands.Context):
-    if str(ctx.author.id) not in ADMIN_USER_IDS:
-        await ctx.send("That command is restricted.")
-        return
-    moved, skipped, errors, details = mem_store.repair_legacy_filenames_debug()
-    header = f"Repair debug: fixed={moved}, skipped={skipped}, errors={errors}"
-    lines = [header]
-    for d in details[:5]:
-        parts = [f"`{d.get('file', '')}`"]
-        action = d.get("action", "")
-        if action:
-            parts.append(f"action={action}")
-        if d.get("expected"):
-            parts.append(f"expected=`{d['expected']}`")
-        if d.get("user_id"):
-            parts.append(f"user_id={d['user_id']}")
-        if d.get("reason"):
-            parts.append(f"reason={d['reason']}")
-        lines.append("- " + " ".join(parts).strip())
-    await ctx.send("\n".join(lines))
-
-
-@bot.command(name="split_memfile")
-async def split_memfile(ctx: commands.Context, filename: str):
-    if str(ctx.author.id) not in ADMIN_USER_IDS:
-        await ctx.send("That command is restricted.")
-        return
-    result = mem_store.split_mixed_file(filename)
-    if not result.get("ok"):
-        await ctx.send(f"Split failed: {result.get('reason')}")
-        return
-    targets = ", ".join(result.get("targets", []))
-    msg = f"Split complete. Targets: {targets}. Backup: {result.get('backup')}. Parse errors: {result.get('parse_errors')}."
-    await ctx.send(msg)
-
-
-@bot.command(name="inspect_memfile")
-async def inspect_memfile(ctx: commands.Context, filename: str):
-    if str(ctx.author.id) not in ADMIN_USER_IDS:
-        await ctx.send("That command is restricted.")
-        return
-    result = mem_store.inspect_file_user_ids(filename)
-    if not result.get("ok"):
-        await ctx.send(f"Inspect failed: {result.get('reason')}")
-        return
-    items = result.get("items", [])
-    lines = [f"Found {len(items)} user_id(s) in `{filename}`:"]
-    for item in items[:5]:
-        lines.append(
-            f"- user_id={item['user_id']} normalized={item.get('normalized','')} count={item['count']} expected=`{item['expected']}`"
+    if say:
+        if router is None:
+            await ctx.send("No voice session active — use `!join` first, or `!briefing` for a DM.")
+            return
+        await asyncio.to_thread(
+            router.deliver_briefing,
+            canonical_id=canonical_id,
+            discord_user_id=str(ctx.author.id),
+            via_dm=False,
         )
-    await ctx.send("\n".join(lines))
-
-
-@bot.command(name="cleanup_memdb")
-async def cleanup_memdb(ctx: commands.Context):
-    if str(ctx.author.id) not in ADMIN_USER_IDS:
-        await ctx.send("That command is restricted.")
         return
-    result = mem_store.cleanup_legacy_files()
-    moved = result.get("moved", [])
-    archive = result.get("archive", "")
-    await ctx.send(f"Cleanup complete. Moved {len(moved)} file(s) to `{archive}`.")
 
-
-@bot.command(name="sleep_log_on")
-async def sleep_log_on(ctx: commands.Context):
-    if str(ctx.author.id) not in ADMIN_USER_IDS:
-        await ctx.send("That command is restricted.")
-        return
-    global _sleep_log_enabled
-    _sleep_log_enabled = True
-    await ctx.send("Sleep-mode transcript logging enabled.")
-
-
-@bot.command(name="sleep_log_off")
-async def sleep_log_off(ctx: commands.Context):
-    if str(ctx.author.id) not in ADMIN_USER_IDS:
-        await ctx.send("That command is restricted.")
-        return
-    global _sleep_log_enabled
-    _sleep_log_enabled = False
-    await ctx.send("Sleep-mode transcript logging disabled.")
-
-
-@bot.command(name="gamemode")
-async def gamemode_toggle(ctx: commands.Context, state: str = ""):
-    """Toggle game mode for screen awareness (faster capture, cloud vision)."""
-    global _game_mode_active
-    if state.lower() in ("on", "1", "true", "yes"):
-        _game_mode_active = True
-    elif state.lower() in ("off", "0", "false", "no"):
-        _game_mode_active = False
-    else:
-        _game_mode_active = not _game_mode_active
-    status = "ON" if _game_mode_active else "OFF"
-    detail = f"capture every {SCREEN_GAME_CAPTURE_SEC}s, backend={SCREEN_GAME_VISION_BACKEND}" if _game_mode_active else f"capture every {SCREEN_CAPTURE_INTERVAL_SEC}s, backend={SCREEN_VISION_BACKEND}"
-    await ctx.send(f"Game mode: **{status}** ({detail})")
-
-
-
-@bot.command(name="today_summaries_all")
-async def today_summaries_all(ctx: commands.Context):
-    if str(ctx.author.id) not in ADMIN_USER_IDS:
-        await ctx.send("That command is restricted.")
-        return
-    day = datetime.now().strftime("%Y-%m-%d")
-    all_items = mem_store.list_daily_summaries_all(day=day)
-    if not all_items:
-        await ctx.send("No daily summaries found for today.")
-        return
-    lines = [f"Daily summaries for {day}:"]
-    for user_id, items in all_items.items():
-        values = [str(it.get("value", "")).strip() for it in items if it.get("value")]
-        if not values:
-            continue
-        lines.append(f"\n{user_id}:")
-        for v in values[:3]:
-            lines.append(f"- {v}")
-    await _send_discord_message(ctx.channel, "\n".join(lines))
-
-
-@bot.command(name="whoami")
-async def whoami(ctx: commands.Context):
-    canonical = IDENTITY.resolve(transport="discord", discord_user_id=str(ctx.author.id))
-    await ctx.send(f"Canonical ID: {canonical}")
-
-
-@bot.command(name="help")
-async def help_cmd(ctx: commands.Context):
-    text = "\n".join([
-        "Rin commands:",
-        "Voice: !join, !join_sleep, !leave, !sleep, !quit, !voice_enroll, !voice_cancel",
-        "Screen: !gamemode [on/off] (toggle game mode: faster capture + cloud vision)",
-        "Training: !good (rate last response +1), !bad (rate -1), !regen (regenerate & create DPO pair)",
-        "Identity: !whoami, !link_name <name>, !unlink_me",
-        "Admin link: !link_user_name @user <name>, !link_user_id <id> <name>",
-        "Admin confirm: !link_confirm, !link_user_confirm @user, !link_user_confirm_id <id>",
-        "Admin merge: !merge_memfiles <id|discord:id> <canonical>, !merge_memfiles_purge <id|discord:id> <canonical>",
-        "Admin relabel: !relabel_canonical <old> <new>",
-        "Memdb tools: !repair_memfiles, !repair_memfiles_debug, !split_memfile <file>, !inspect_memfile <file>, !cleanup_memdb",
-        "Sleep log: !sleep_log_on, !sleep_log_off",
-    ])
-    await _send_discord_message(ctx.channel, text)
+    # DM path works with or without a voice session.
+    from runtime.agenda import get_reminder_store
+    from runtime.briefing import build_daily_briefing
+    briefing = await asyncio.to_thread(
+        lambda: build_daily_briefing(
+            mem_store=mem_store,
+            reminder_store=get_reminder_store(),
+            user_id=canonical_id,
+            force=True,
+        )
+    )
+    try:
+        await ctx.author.send(briefing or "Nothing new to brief you on today, honestly.")
+        if ctx.guild:
+            await ctx.send("Sent it to your DMs.")
+    except Exception:
+        await ctx.send("I couldn't DM you — are your DMs open?")
 
 
 @bot.event
@@ -2963,7 +2052,12 @@ async def on_message(message: discord.Message):
             except Exception:
                 pass
         if message.guild:
-            _voice_router_by_guild.pop(int(message.guild.id), None)
+            sink = _voice_router_by_guild.pop(int(message.guild.id), None)
+            if sink is not None:
+                try:
+                    sink.cleanup()
+                except Exception as e:
+                    print(f"[DISCORD] router cleanup failed on exit: {e}")
         await message.channel.send("Leaving voice. Use !join when you want me back.")
         return
     if result.should_sleep:
@@ -2973,6 +2067,35 @@ async def on_message(message: discord.Message):
                 router.set_sleeping(True)
         await message.channel.send("Sleeping. Say the wakeword to wake me.")
         return
+
+
+def _shutdown_background_workers() -> None:
+    """Signal background daemons to exit cleanly on process shutdown.
+
+    Without this, the screen-awareness loop keeps capturing forever and
+    DiscordVoiceRouter spontaneous timers keep firing — see audit BUG-6.
+    """
+    try:
+        _screen_stop_discord.set()
+    except Exception:
+        pass
+    try:
+        for sink in list(_voice_router_by_guild.values()):
+            try:
+                sink.cleanup()
+            except Exception:
+                pass
+        _voice_router_by_guild.clear()
+    except Exception:
+        pass
+    try:
+        from runtime.retention import stop_daily_sweep_thread
+        stop_daily_sweep_thread(timeout=1.0)
+    except Exception:
+        pass
+
+
+atexit.register(_shutdown_background_workers)
 
 
 def main():

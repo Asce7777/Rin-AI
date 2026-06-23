@@ -30,16 +30,40 @@ from config import (
 from tools.permissions import is_path_allowed
 from tools.registry import ToolContext, ToolDefinition, ToolRegistry, ToolSchema
 
-try:
-    from openai import OpenAI
-except Exception:
-    OpenAI = None  # type: ignore
+# Heavy / optional deps imported lazily on first use to keep tools/__init__
+# (and therefore main.py / discord_bot.py) startup snappy. See audit LAT-8.
+# ``OpenAI`` and ``mss`` are only needed by the image-gen / vision /
+# screenshot tools, none of which run at startup.
 
-try:
-    import mss
-    import mss.tools
-except Exception:
-    mss = None  # type: ignore
+OpenAI: Any = None
+mss: Any = None
+_OPENAI_LOAD_ATTEMPTED = False
+_MSS_LOAD_ATTEMPTED = False
+
+
+def _ensure_openai_loaded() -> None:
+    global OpenAI, _OPENAI_LOAD_ATTEMPTED
+    if _OPENAI_LOAD_ATTEMPTED:
+        return
+    _OPENAI_LOAD_ATTEMPTED = True
+    try:
+        from openai import OpenAI as _OpenAI  # type: ignore
+        OpenAI = _OpenAI
+    except Exception:
+        OpenAI = None
+
+
+def _ensure_mss_loaded() -> None:
+    global mss, _MSS_LOAD_ATTEMPTED
+    if _MSS_LOAD_ATTEMPTED:
+        return
+    _MSS_LOAD_ATTEMPTED = True
+    try:
+        import mss as _mss  # type: ignore
+        import mss.tools  # noqa: F401  (registers .tools submodule)
+        mss = _mss
+    except Exception:
+        mss = None
 
 
 def build_default_registry() -> ToolRegistry:
@@ -321,6 +345,15 @@ def build_default_registry() -> ToolRegistry:
             summarize=_summarize_analyze_screenshot,
         )
     )
+
+    # Persistent reminders (set/list/cancel) — tools/assistant_tools.py.
+    from tools.assistant_tools import register_assistant_tools
+    register_assistant_tools(registry)
+
+    # PC control (volume, media keys, app launch) — tools/system_control.py.
+    from tools.system_control import register_system_tools
+    register_system_tools(registry)
+
     return registry
 
 
@@ -485,7 +518,8 @@ def _summarize_web_search(data: Dict[str, Any]) -> str:
     return "Here are the top results: " + "; ".join(previews)
 
 
-def _require_openai() -> OpenAI:
+def _require_openai() -> Any:
+    _ensure_openai_loaded()
     if OpenAI is None:
         raise RuntimeError("openai package not installed. Run: pip install openai")
     if not os.environ.get("OPENAI_API_KEY"):
@@ -552,6 +586,7 @@ def _summarize_generate_image(data: Dict[str, Any]) -> str:
 
 
 def _analyze_screenshot(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
+    _ensure_mss_loaded()
     if mss is None:
         raise RuntimeError("mss_not_installed")
     question = (args.get("question") or "").strip()
@@ -595,22 +630,34 @@ def _analyze_image_bytes(data: bytes, question: str) -> str:
 
 
 def _analyze_image_bytes_local(data: bytes, question: str) -> str:
-    """Analyze image bytes via the local Ollama multimodal model."""
+    """Analyze image bytes via the local Ollama multimodal model.
+
+    Writes a temp file and delegates to ``_local_vision_chat`` so the
+    Ollama setup logic lives in exactly one place.
+    """
     import tempfile
     try:
-        from brains.local_brain import OllamaConfig, vision_chat, ensure_server_running
-        cfg = OllamaConfig(host=OLLAMA_HOST, model=LOCAL_VISION_MODEL, auto_start=True)
-        ensure_server_running(cfg)
         with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tmp:
             tmp.write(data)
             tmp_path = tmp.name
         try:
-            return vision_chat(cfg, tmp_path, question)
+            return _local_vision_chat(tmp_path, question)
         finally:
             try:
                 os.unlink(tmp_path)
             except Exception:
                 pass
+    except Exception as e:
+        return f"Local vision error: {e}"
+
+
+def _local_vision_chat(image_path: str, question: str) -> str:
+    """Run the local Ollama vision model against an image file."""
+    try:
+        from brains.local_brain import OllamaConfig, vision_chat, ensure_server_running
+        cfg = OllamaConfig(host=OLLAMA_HOST, model=LOCAL_VISION_MODEL, auto_start=True)
+        ensure_server_running(cfg)
+        return vision_chat(cfg, image_path, question)
     except Exception as e:
         return f"Local vision error: {e}"
 
@@ -881,6 +928,7 @@ def _analyze_game(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
 
 def _capture_screen() -> str:
     """Capture the primary monitor and return the file path."""
+    _ensure_mss_loaded()
     if mss is None:
         return ""
     try:
@@ -904,15 +952,10 @@ def _analyze_image_bytes_from_path(image_path: str, prompt: str) -> str:
     Routes to local Ollama or OpenAI based on VISION_BACKEND config.
     """
     if VISION_BACKEND == "local":
-        try:
-            from brains.local_brain import OllamaConfig, vision_chat, ensure_server_running
-            cfg = OllamaConfig(host=OLLAMA_HOST, model=LOCAL_VISION_MODEL, auto_start=True)
-            ensure_server_running(cfg)
-            return vision_chat(cfg, image_path, prompt)
-        except Exception as e:
-            return f"Local vision error: {e}"
+        return _local_vision_chat(image_path, prompt)
 
     # OpenAI fallback
+    _ensure_openai_loaded()
     if OpenAI is None or not os.environ.get("OPENAI_API_KEY"):
         return "Vision API not available."
     try:

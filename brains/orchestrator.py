@@ -77,12 +77,19 @@ def build_brain_callers(*, knobs: BrainKnobs):
         meta: Dict[str, Any],
         *,
         on_sentence: Optional[Callable[[str], None]] = None,
+        first_sentence_min_chars: int = 0,
     ) -> str:
         """Stream from Ollama, calling *on_sentence* for each completed sentence."""
         t0 = time.perf_counter()
         ensure_server_running(ollama_cfg)
         ensure_model_pulled(ollama_cfg)
-        out = ollama_chat_stream(ollama_cfg, user_text, system_prompt, on_sentence=on_sentence)
+        out = ollama_chat_stream(
+            ollama_cfg,
+            user_text,
+            system_prompt,
+            on_sentence=on_sentence,
+            first_sentence_min_chars=first_sentence_min_chars,
+        )
         meta["local_s"] = time.perf_counter() - t0
         return out
 
@@ -100,12 +107,19 @@ def build_brain_callers(*, knobs: BrainKnobs):
         meta: Dict[str, Any],
         *,
         on_sentence: Optional[Callable[[str], None]] = None,
+        first_sentence_min_chars: int = 0,
     ) -> str:
         """Stream from OpenAI, calling *on_sentence* for each completed sentence."""
         t0 = time.perf_counter()
         if not openai_ready():
             raise RuntimeError("OpenAI not ready (missing OPENAI_API_KEY and/or openai package).")
-        out = openai_chat_stream(openai_cfg, user_text, system_prompt, on_sentence=on_sentence)
+        out = openai_chat_stream(
+            openai_cfg,
+            user_text,
+            system_prompt,
+            on_sentence=on_sentence,
+            first_sentence_min_chars=first_sentence_min_chars,
+        )
         meta["openai_s"] = time.perf_counter() - t0
         return out
 
@@ -199,11 +213,20 @@ def run_brain(
         call_local_strm = callers[2] if len(callers) > 2 else None
         call_openai_strm = callers[3] if len(callers) > 3 else None
 
+    # Read the first-sentence-gating threshold from config so every caller
+    # gets the same behavior. Callers can still pass on_sentence without any
+    # extra wiring; 0 disables the gate (default).
+    try:
+        from config import TTS_FIRST_SENTENCE_MIN_CHARS as _FIRST_MIN_CHARS
+    except Exception:
+        _FIRST_MIN_CHARS = 0
+
     def call_local_reply() -> str:
         if on_sentence and call_local_strm:
             return call_local_strm(
                 transcript.normalized_text, sys_prompt, meta,
                 on_sentence=on_sentence,
+                first_sentence_min_chars=_FIRST_MIN_CHARS,
             )
         return call_local(transcript.normalized_text, sys_prompt, meta)
 
@@ -212,6 +235,7 @@ def run_brain(
             return call_openai_strm(
                 transcript.normalized_text, sys_prompt, meta,
                 on_sentence=on_sentence,
+                first_sentence_min_chars=_FIRST_MIN_CHARS,
             )
         return call_openai(transcript.normalized_text, sys_prompt, meta)
 

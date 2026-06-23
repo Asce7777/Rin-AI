@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import threading
 import time
 from dataclasses import dataclass
 from typing import Any, Dict, Iterable, List, Optional
@@ -16,7 +17,7 @@ class ToolResult:
     data: Optional[Any] = None
     error: Optional[str] = None
     summary: str = ""
-    meta: Dict[str, Any] = None  # type: ignore[assignment]
+    meta: Optional[Dict[str, Any]] = None
 
 
 class ToolExecutor:
@@ -36,6 +37,9 @@ class ToolExecutor:
         self._call_times: List[float] = []
         self._cooldowns = cooldowns or {}
         self._last_call_by_tool: Dict[str, float] = {}
+        # Rate-limit/cooldown bookkeeping can be hit from multiple threads
+        # (Discord voice worker + CLI turn + background loops).
+        self._limits_lock = threading.Lock()
 
     def execute(
         self,
@@ -45,13 +49,14 @@ class ToolExecutor:
         user_prompt: str,
         confirmed: bool = False,
         trace_id: Optional[str] = None,
+        user_id: Optional[str] = None,
     ) -> ToolResult:
         tool_def = self._registry.get(name)
         if not tool_def:
             return ToolResult(tool_name=name, success=False, error="unknown_tool")
 
         schema = tool_def.schema
-        validation_error = self._validate_args(schema, args)
+        validation_error = self._validate_args(schema.args_schema, args)
         if validation_error:
             return ToolResult(tool_name=name, success=False, error=validation_error)
 
@@ -73,6 +78,7 @@ class ToolExecutor:
                 user_prompt=user_prompt,
                 trace_id=trace_id,
                 permissions=self._permissions,
+                user_id=user_id,
             )
             data = tool_def.handler(args, ctx)
             summary = tool_def.summarize(data) if tool_def.summarize else str(data)
@@ -114,21 +120,23 @@ class ToolExecutor:
             return False
         now = time.time()
         window_start = now - 60.0
-        self._call_times = [t for t in self._call_times if t >= window_start]
-        if len(self._call_times) >= self._rate_limit_per_minute:
-            return True
-        self._call_times.append(now)
+        with self._limits_lock:
+            self._call_times = [t for t in self._call_times if t >= window_start]
+            if len(self._call_times) >= self._rate_limit_per_minute:
+                return True
+            self._call_times.append(now)
         return False
 
     def _cooldown_active(self, name: str) -> bool:
         cooldown = float(self._cooldowns.get(name, 0.0) or 0.0)
         if cooldown <= 0.0:
             return False
-        last = self._last_call_by_tool.get(name)
         now = time.time()
-        if last is not None and (now - last) < cooldown:
-            return True
-        self._last_call_by_tool[name] = now
+        with self._limits_lock:
+            last = self._last_call_by_tool.get(name)
+            if last is not None and (now - last) < cooldown:
+                return True
+            self._last_call_by_tool[name] = now
         return False
 
     def _validate_args(self, schema: Any, args: Any) -> Optional[str]:
