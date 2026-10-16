@@ -74,6 +74,47 @@ def summarize_web_results_with_brain(
     return cleaned or "Here are the top results. Ask me to open one if you'd like."
 
 
+_VISION_ERROR_PREFIXES = ("local vision error", "vision error", "vision api not available")
+
+
+def summarize_vision_for_reply(
+    *,
+    question: str,
+    analysis: str,
+    call_local,
+    call_openai,
+) -> str:
+    """Turn a raw vision-model description into Rin's short spoken answer.
+
+    Vision models answer with long Markdown reports; returning those as the
+    reply meant headings and bullet lists were read aloud.
+    """
+    analysis = (analysis or "").strip()
+    if not analysis or analysis.lower().startswith(_VISION_ERROR_PREFIXES):
+        return "I couldn't get a good look at the screen just now — my vision model hiccupped."
+    sys_prompt = (
+        "You are Rin, a witty voice companion who can see the user's screen.\n"
+        "Using ONLY the screen description provided, answer the user's question in "
+        "1-3 short, natural spoken sentences. No markdown, lists, or headings. "
+        "Don't mention 'the screenshot' or 'the description' — talk like you're looking at it."
+    )
+    convo = f"USER QUESTION: {question or 'What is on my screen?'}\n\nSCREEN DESCRIPTION:\n{analysis[:4000]}"
+    draft = ""
+    try:
+        draft = call_local(convo, sys_prompt, {})
+    except Exception:
+        try:
+            draft = call_openai(convo, sys_prompt, {})
+        except Exception:
+            draft = ""
+    cleaned, _ = sanitize_model_reply(draft)
+    cleaned = cleaned.strip()
+    if cleaned:
+        return cleaned
+    first_line = next((ln.strip(" #*-") for ln in analysis.splitlines() if ln.strip(" #*-")), "")
+    return first_line[:300] or "I can see your screen, but I couldn't put it into words."
+
+
 def summarize_daily_highlights(
     *,
     summaries: List[str],

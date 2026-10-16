@@ -190,6 +190,60 @@ def test_process_text_turn_memory_toggle_action(tmp_path):
     assert state.memory_write_enabled is False
 
 
+def test_tool_turn_speaks_the_result_once(tmp_path):
+    """Text after ACTION:TOOL ("Done, I read it!") must not reach TTS before
+    the tool runs; the follow-up pass with the real result is spoken once."""
+    from brains.stream_split import SentenceStreamer
+    from tools.builtins import build_default_registry
+    from tools.executor import ToolExecutor
+    from tools.permissions import ToolPermissions
+
+    ws = tmp_path / "rin_workspace"
+    ws.mkdir()
+    (ws / "note.txt").write_text("buy milk", encoding="utf-8")
+    executor = ToolExecutor(
+        registry=build_default_registry(),
+        permissions=ToolPermissions(
+            allowed_read_roots={tmp_path}, allowed_write_roots={ws}, workspace_dir=ws,
+        ),
+    )
+    passes = iter([
+        'Sure, one sec.\nACTION:TOOL name=read_file args={"path": "note.txt"}\nDone, I read it!',
+        "Your note says to buy milk.",
+    ])
+
+    def _stream(user_text, system_prompt, meta, *, on_sentence=None, first_sentence_min_chars=0):
+        text = next(passes)
+        splitter = SentenceStreamer(on_sentence)
+        splitter.feed(text)
+        splitter.flush()
+        return text
+
+    spoken: List[str] = []
+    result = process_text_turn(
+        text="what does my note say",
+        state=_make_state(),
+        mem_store=_make_store(tmp_path),
+        tool_executor=executor,
+        voice_store=None,
+        voice_recognizer=None,
+        brain_knobs=_make_knobs(),
+        call_local=_canned_local(),
+        call_openai=_canned_openai(),
+        call_local_stream=_stream,
+        call_openai_stream=_stream,
+        stt=None,
+        tts=None,
+        allow_tools_for_user=lambda _uid: True,
+        allow_voice_enroll=False,
+        nlu_result=NLUResult(trace_id="t-tool", actions=[], residual_text="", confidence=0.9),
+        on_sentence=spoken.append,
+    )
+
+    assert spoken == ["Sure, one sec.", "Your note says to buy milk."]
+    assert result.reply == "Your note says to buy milk."
+
+
 def test_process_text_turn_requires_nlu(tmp_path):
     """The function must complain when neither nlu_result nor nlu_parse_fn is given."""
     state = _make_state()

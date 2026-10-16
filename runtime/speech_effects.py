@@ -135,3 +135,30 @@ def strip_emojis(text: str) -> str:
     cleaned = _EMOJI_RE.sub("", text)
     cleaned = re.sub(r"  +", " ", cleaned).strip()
     return cleaned
+
+
+# Markdown and math markup the LLM emits despite the persona ("*stops
+# beating*", "### 1.", "$17^5$"). Math rules run first; a "$" pair only counts
+# as math when it wraps an operator, so currency ("$5 and $10") is untouched.
+_MARKDOWN_RULES = (
+    (re.compile(r"\$([^$\n]{0,80}?[\\^_=][^$\n]{0,80}?)\$"), r"\1"),  # $math$ -> math
+    (re.compile(r"(\w+)\s*\^\s*\{?(\w+)\}?"), r"\1 to the power of \2"),
+    (re.compile(r"\\(?:times|cdot)"), " times "),
+    (re.compile(r"\[([^\]]+)\]\([^)]*\)"), r"\1"),            # [text](url) -> text
+    (re.compile(r"`{1,3}"), ""),                               # code ticks
+    (re.compile(r"\*\*|__"), ""),                              # bold markers
+    (re.compile(r"(?<!\w)[*_](?=\S)|(?<=\S)[*_](?!\w)"), ""),  # *emphasis* / _emphasis_
+    (re.compile(r"^\s{0,3}#{1,6}\s*", re.MULTILINE), ""),      # headings
+    (re.compile(r"^\s*(?:[-*•]|\d+[.)])\s+", re.MULTILINE), ""),  # list bullets
+    (re.compile(r"^\s*-{3,}\s*$", re.MULTILINE), ""),          # horizontal rules
+)
+
+
+def clean_for_speech(text: str) -> str:
+    """Strip emojis and Markdown so TTS doesn't read symbols aloud."""
+    if not text:
+        return text
+    cleaned = strip_emojis(text)
+    for pattern, repl in _MARKDOWN_RULES:
+        cleaned = pattern.sub(repl, cleaned)
+    return re.sub(r"[ \t]{2,}", " ", cleaned).strip()

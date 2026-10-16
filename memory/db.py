@@ -17,9 +17,10 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from .schemas import MemoryItem
-from .utils import normalize_key, normalize_value, clamp, fuzzy_value_match
+from .utils import normalize_key, normalize_value, clamp, default_ttl, fuzzy_value_match
 from .embeddings import MemoryEmbedder, build_embedding_text
 from config import (
+    MEMORY_PROVISIONAL_PROMOTE_DAYS,
     RAG_ENABLED,
     RAG_CHROMA_DIR,
     RAG_EMBED_MODEL,
@@ -83,6 +84,16 @@ CREATE TABLE IF NOT EXISTS relationships (
 """
 
 
+def _is_contained_duplicate(a: str, b: str) -> bool:
+    """Substring duplicates only count for multi-word values.
+
+    A bare containment check let a short existing value ("sushi") block every
+    new fact that mentions it ("doesn't like sushi with mayo").
+    """
+    shorter, longer = sorted((a, b), key=len)
+    return len(shorter.split()) >= 3 and shorter in longer
+
+
 class MemoryStoreSQLite:
     """SQLite-backed memory store implementing the same API as MemoryStore."""
 
@@ -118,6 +129,44 @@ class MemoryStoreSQLite:
                 daemon=True,
                 name="memory-embedder-prewarm",
             ).start()
+        if MEMORY_PROVISIONAL_PROMOTE_DAYS > 0:
+            threading.Thread(
+                target=self._promote_on_start,
+                daemon=True,
+                name="memory-promote-provisional",
+            ).start()
+
+    def _promote_on_start(self) -> None:
+        try:
+            n = self.promote_provisional(older_than_days=MEMORY_PROVISIONAL_PROMOTE_DAYS)
+            if n:
+                print(f"[MEMORY] auto-confirmed {n} provisional memories")
+        except Exception as e:
+            print(f"[MEMORY] provisional promotion failed: {e}")
+
+    def promote_provisional(self, *, older_than_days: float) -> int:
+        """Confirm provisional memories that went ``older_than_days`` without being rejected."""
+        if older_than_days <= 0:
+            return 0
+        now = time.time()
+        rows = self._exec(
+            "SELECT * FROM memories WHERE status='provisional' AND created_at<=?",
+            (now - older_than_days * 86400.0,),
+        ).fetchall()
+        promoted = 0
+        for row in rows:
+            d = self._row_to_dict(row)
+            if self._is_expired(d, now):
+                continue
+            ttl = max(int(d.get("ttl_days") or 0), default_ttl(d.get("mtype", "")))
+            with self._lock:
+                self._conn.execute(
+                    "UPDATE memories SET ttl_days=? WHERE memory_id=?", (ttl, d["memory_id"]),
+                )
+                self._conn.commit()
+            if self.set_status(d["user_id"], d["mtype"], d["key"], status="confirmed", reason="auto_promoted"):
+                promoted += 1
+        return promoted
 
     def _ensure_embedder(self, *, warmup: bool = False) -> Optional[MemoryEmbedder]:
         """Load the RAG embedder on first use (or prewarm in the background).
@@ -206,10 +255,20 @@ class MemoryStoreSQLite:
             except Exception as e:
                 print(f"[RAG] upsert failed user={user_id} mtype={mtype} key={key}: {e}")
 
+        self._run_rag_task(task)
+
+    def _run_rag_task(self, task) -> None:
         if self._embed_executor:
-            self._embed_executor.submit(task)
-        else:
-            task()
+            try:
+                self._embed_executor.submit(task)
+                return
+            except RuntimeError:
+                # Interpreter shutting down (exit-time flush): index inline,
+                # but only if the embedder is loaded — loading it now would
+                # stall exit for ~15s.
+                if self._embedder is None:
+                    return
+        task()
 
     def _rag_delete(self, memory_id: str) -> None:
         if not RAG_ENABLED or self._embedder_init_failed:
@@ -228,10 +287,7 @@ class MemoryStoreSQLite:
             except Exception as e:
                 print(f"[RAG] delete failed memory_id={memory_id}: {e}")
 
-        if self._embed_executor:
-            self._embed_executor.submit(task)
-        else:
-            task()
+        self._run_rag_task(task)
 
     # ------------------------------------------------------------------
     # Core CRUD
@@ -340,7 +396,7 @@ class MemoryStoreSQLite:
                 continue
             if existing_val == v_norm:
                 return True
-            if existing_val in v_norm or v_norm in existing_val:
+            if _is_contained_duplicate(existing_val, v_norm):
                 return True
             if fuzzy_value_match(existing_val, v_norm):
                 return True
@@ -370,7 +426,7 @@ class MemoryStoreSQLite:
                 continue
             if existing_val == v_norm:
                 return True
-            if existing_val in v_norm or v_norm in existing_val:
+            if _is_contained_duplicate(existing_val, v_norm):
                 return True
             if fuzzy_value_match(existing_val, v_norm):
                 return True

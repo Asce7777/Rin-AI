@@ -46,12 +46,16 @@ logging.getLogger("discord.player").setLevel(logging.WARNING)
 logging.getLogger("discord.ext.voice_recv.reader").setLevel(logging.WARNING)
 
 from brains.ollama_coordinator import OllamaCoordinator
+from runtime.background import get_background_scheduler
 _ollama_coord = OllamaCoordinator()
+get_background_scheduler().set_coordinator(_ollama_coord)
 _ollama_warm_lock = threading.Lock()
 _screen_ctx_discord = None
 # Module-scope so atexit can signal it on shutdown — see audit BUG-6.
 # Otherwise the screen-awareness daemon thread keeps polling forever.
 _screen_stop_discord: threading.Event = threading.Event()
+_screen_thread_discord: Optional[threading.Thread] = None
+_startup_done = False
 
 
 def _touch_ollama_activity() -> None:
@@ -128,7 +132,6 @@ from config import (
     OLLAMA_KEEP_ALIVE,
     OLLAMA_NUM_CTX,
     LOCAL_MODEL_NAME,
-    LOCAL_VISION_MODEL,
     BRAIN_FALLBACK_TO_CLOUD,
     PRINT_ROUTER_DEBUG,
     SCREEN_AWARENESS_ENABLED,
@@ -171,8 +174,8 @@ from config import (
     WAKEWORD_INFERENCE,
 )
 from contracts import RuntimeState, new_trace_id
-from brains.orchestrator import BrainKnobs, build_brain_callers
-from brains.bootstrap import build_brain_knobs_from_config
+from brains.orchestrator import BrainKnobs, build_brain_callers, build_chat_callers
+from brains.bootstrap import build_brain_knobs_from_config, vision_ollama_config
 from tools.bootstrap import build_tool_executor
 from brains.local_brain import OllamaConfig
 from tools import ToolExecutor
@@ -208,11 +211,13 @@ from config import (
     DISCORD_GROUP_BUSY_UTTERANCES,
     DISCORD_GROUP_BUSY_WINDOW,
     ENABLE_SPEECH_EFFECTS,
+    NATIVE_TOOLS_ENABLED,
     TRAINING_DATA_ENABLED,
 )
 
 from nlu.parser import nlu_parse
 from runtime.backchannel import backchannel_reply as _backchannel_reply
+from audio.reactions import is_reaction_clip
 
 
 from discord_app.audio_pipeline import (
@@ -241,6 +246,21 @@ from discord_app.commands_voice_enroll import register_voice_enroll_commands
 
 def _allow_tools_for_discord(state: RuntimeState, discord_user_id: str) -> bool:
     return _allow_tools_for_discord_impl(state, discord_user_id, identity=IDENTITY)
+
+
+def _screen_context_for(canonical_id: str) -> Optional[str]:
+    """Screen awareness describes the owner's PC, so only the owner's turns see it."""
+    from config import OWNER_CANONICAL_ID
+    ctx = _screen_ctx_discord
+    if ctx is None or not OWNER_CANONICAL_ID:
+        return None
+    if (canonical_id or "").strip().lower() != OWNER_CANONICAL_ID:
+        return None
+    if not ctx.is_stale(max_age_sec=300):
+        return ctx.to_context_string()
+    if ctx.scene_description:
+        return ctx.to_context_string() + " (note: this may be outdated)"
+    return None
 
 
 
@@ -387,10 +407,13 @@ class DiscordVoiceRouter(voice_recv.AudioSink):
                 "is_speaking_fn": lambda: self._rin_speaking,
                 "stop_event": self._agenda_stop,
                 # Read the module global at call time — the screen context
-                # may be created after this router.
+                # may be created after this router. Offers describe the
+                # owner's screen, so only voice them when nobody else is in
+                # the channel.
                 "screen_offer_fn": (
                     lambda: _screen_ctx_discord.pop_help_offer()
-                    if _screen_ctx_discord is not None else None
+                    if _screen_ctx_discord is not None and self._humans_in_channel() <= 1
+                    else None
                 ),
             },
             daemon=True,
@@ -448,6 +471,8 @@ class DiscordVoiceRouter(voice_recv.AudioSink):
                 region=os.environ.get("AZURE_SPEECH_REGION"),
             )
             self._speech_config.speech_synthesis_voice_name = AZURE_VOICE
+            from audio.azure_tts import prewarm_synthesizer
+            threading.Thread(target=prewarm_synthesizer, args=(self._speech_config,), daemon=True).start()
             # Pre-generate reaction clips in background
             def _gen_reactions():
                 try:
@@ -904,9 +929,10 @@ class DiscordVoiceRouter(voice_recv.AudioSink):
         ):
             if PRINT_ROUTER_DEBUG:
                 print(f"[DISCORD GROUP] skipping response (not addressed, group mode active)")
-            # Still update conversation context for history
+            # Still update conversation context for history (RAM only — this is
+            # overheard group chat, not a conversation with Rin).
             ctx.set_user_spoke(text)
-            session_add_turn_to_history(canonical_id, text, "")
+            session_add_turn_to_history(canonical_id, text, "", persist=False)
             return
 
         ctx.set_user_spoke(text)
@@ -975,15 +1001,7 @@ class DiscordVoiceRouter(voice_recv.AudioSink):
         except Exception:
             state.relationship_hint = None
 
-        # Inject screen context into runtime state.
-        # Use a generous staleness window (5 min) so screen context survives
-        # active group conversations where the vision model can't run.
-        if _screen_ctx_discord is not None and not _screen_ctx_discord.is_stale(max_age_sec=300):
-            state.screen_context = _screen_ctx_discord.to_context_string()
-        elif _screen_ctx_discord is not None and _screen_ctx_discord.scene_description:
-            state.screen_context = _screen_ctx_discord.to_context_string() + " (note: this may be outdated)"
-        else:
-            state.screen_context = None
+        state.screen_context = _screen_context_for(canonical_id)
 
         # Barge-in acknowledgment: consume the interruption flag set by the
         # audio callback so this turn's prompt opens with a natural nod to
@@ -1025,7 +1043,9 @@ class DiscordVoiceRouter(voice_recv.AudioSink):
                 reply_bc = _backchannel_reply(
                     text, self.call_local, self.call_openai, tone=ctx.current_tone,
                 )
-                session_add_turn_to_history(canonical_id, text, reply_bc)
+                session_add_turn_to_history(
+                    canonical_id, text, reply_bc, persist=state.memory_write_enabled,
+                )
                 result = TurnResult(reply=reply_bc)
                 if PRINT_ROUTER_DEBUG:
                     print(f"[DISCORD CONV] backchannel reply (low confidence, tone={ctx.current_tone.name})")
@@ -1050,6 +1070,7 @@ class DiscordVoiceRouter(voice_recv.AudioSink):
                     nlu_parse_fn=nlu_parse,
                     nlu_result=nlu,
                     on_sentence=_stream_cb,
+                    chat_callers=_chat_callers,
                 )
         finally:
             # Always shut the synthesis worker down (even on turn errors —
@@ -1323,10 +1344,11 @@ class DiscordVoiceRouter(voice_recv.AudioSink):
                 time.sleep(0.05)
             if self._tts_cancel:
                 self._rin_speaking = False
-                try:
-                    os.remove(path)
-                except Exception:
-                    pass
+                if not is_reaction_clip(path):
+                    try:
+                        os.remove(path)
+                    except Exception:
+                        pass
                 continue
 
             try:
@@ -1363,11 +1385,12 @@ class DiscordVoiceRouter(voice_recv.AudioSink):
                             playing = False
                         if not playing:
                             break
-                        time.sleep(0.1)
-                    try:
-                        os.remove(path)
-                    except Exception:
-                        pass
+                        time.sleep(0.03)
+                    if not is_reaction_clip(path):
+                        try:
+                            os.remove(path)
+                        except Exception:
+                            pass
             except Exception as e:
                 print(f"[TTS] process error: {e}")
 
@@ -1501,11 +1524,19 @@ intents.guilds = True
 intents.voice_states = True
 
 bot = commands.Bot(command_prefix=DISCORD_COMMAND_PREFIX, intents=intents, help_command=None)
+# Text turns run in worker threads; this keeps them one-at-a-time like before.
+_text_turn_lock = asyncio.Lock()
 
 
 @bot.event
 async def on_ready():
+    global _startup_done
     print(f"[DISCORD] Logged in as {bot.user}")
+    if _startup_done:
+        # discord.py fires on_ready again after a failed RESUME; repeating the
+        # startup below would add a second screen thread and idle monitor.
+        return
+    _startup_done = True
     # Clean up stale TTS wav files from previous sessions (audit REF-3 —
     # shared helper used by both CLI and Discord).
     from runtime.audio_cleanup import cleanup_flat_tts_dir as _cleanup_flat
@@ -1556,26 +1587,17 @@ async def on_ready():
             keep_alive=OLLAMA_KEEP_ALIVE or None,
             num_ctx=OLLAMA_NUM_CTX,
         ),
-        extra_unload_configs=[
-            OllamaConfig(
-                host=OLLAMA_HOST,
-                model=LOCAL_VISION_MODEL,
-                auto_start=False,
-                auto_pull=False,
-                keep_alive=OLLAMA_KEEP_ALIVE or None,
-                num_ctx=OLLAMA_NUM_CTX,
-            ),
-        ],
+        extra_unload_configs=[vision_ollama_config()],
         idle_unload_seconds=int(OLLAMA_IDLE_UNLOAD_SECONDS),
         warmup_lock=_ollama_warm_lock,
     )
 
     # --- Screen awareness background thread (audit REF-3 — shared starter) ---
-    global _screen_ctx_discord
+    global _screen_ctx_discord, _screen_thread_discord
     _FLAGS.game_mode_active = bool(SCREEN_GAME_MODE)
     if SCREEN_AWARENESS_ENABLED and SCREEN_AWARENESS_IN_DISCORD:
         from runtime.screen_thread import start_screen_awareness_thread as _start_screen
-        _screen_ctx_discord, _ = _start_screen(
+        _screen_ctx_discord, _screen_thread_discord = _start_screen(
             ollama_host=OLLAMA_HOST,
             ollama_coordinator=_ollama_coord,
             stop_event=_screen_stop_discord,
@@ -1600,6 +1622,7 @@ if VOICE_ID_ENABLED:
 
 brain_knobs = build_brain_knobs_from_config()
 call_local, call_openai, call_local_stream, call_openai_stream, call_local_vision = build_brain_callers(knobs=brain_knobs)
+_chat_callers = build_chat_callers(knobs=brain_knobs) if NATIVE_TOOLS_ENABLED else None
 
 # Audit REF-3: now that ``call_local`` is bound, swap the placeholder for
 # the real warmup callable. ``main.py`` does the equivalent inline.
@@ -1813,7 +1836,7 @@ async def feedback_regen(ctx: commands.Context):
     await ctx.send("Regenerating...")
     try:
         meta_regen: dict = {}
-        new_reply = call_local(user_text, sys_prompt or "", meta_regen)
+        new_reply = await asyncio.to_thread(call_local, user_text, sys_prompt or "", meta_regen)
         new_reply = (new_reply or "").strip()
         if not new_reply:
             await ctx.send("Regeneration failed — empty response.")
@@ -1982,31 +2005,36 @@ async def on_message(message: discord.Message):
     state = get_state_for_canonical(canonical_id)
     state.user_label = _discord_user_label(message.author)
 
-    if _screen_ctx_discord is not None and not _screen_ctx_discord.is_stale(max_age_sec=300):
-        state.screen_context = _screen_ctx_discord.to_context_string()
-    elif _screen_ctx_discord is not None and _screen_ctx_discord.scene_description:
-        state.screen_context = _screen_ctx_discord.to_context_string() + " (note: this may be outdated)"
-    else:
-        state.screen_context = None
+    state.screen_context = _screen_context_for(canonical_id)
 
     _ollama_coord.user_turn_start()
-    result = process_text_turn(
-        text=text,
-        state=state,
-        mem_store=mem_store,
-        tool_executor=tool_executor,
-        voice_store=voice_store,
-        voice_recognizer=voice_recognizer,
-        brain_knobs=brain_knobs,
-        call_local=call_local,
-        call_openai=call_openai,
-        stt=None,
-        tts=None,
-        allow_tools_for_user=lambda _uid: _allow_tools_for_discord_text(state, str(message.author.id)),
-        set_stt_callback=None,
-        allow_voice_enroll=False,
-        nlu_parse_fn=nlu_parse,
-    )
+    try:
+        # process_text_turn blocks on LLM calls; running it on the event loop
+        # freezes heartbeats, voice playback and every other command.
+        async with _text_turn_lock:
+            result = await asyncio.to_thread(
+                lambda: process_text_turn(
+                    text=text,
+                    state=state,
+                    mem_store=mem_store,
+                    tool_executor=tool_executor,
+                    voice_store=voice_store,
+                    voice_recognizer=voice_recognizer,
+                    brain_knobs=brain_knobs,
+                    call_local=call_local,
+                    call_openai=call_openai,
+                    stt=None,
+                    tts=None,
+                    allow_tools_for_user=lambda _uid: _allow_tools_for_discord_text(state, str(message.author.id)),
+                    set_stt_callback=None,
+                    allow_voice_enroll=False,
+                    nlu_parse_fn=nlu_parse,
+                    chat_callers=_chat_callers,
+                )
+            )
+    finally:
+        _touch_ollama_activity()
+        _ollama_coord.user_turn_end()
     reply_text = (result.reply or "").strip()
     _sent_msgs: list = []
     if reply_text:
@@ -2014,8 +2042,6 @@ async def on_message(message: discord.Message):
         for _part in parts:
             _msg = await message.channel.send(_part)
             _sent_msgs.append(_msg)
-    _touch_ollama_activity()
-    _ollama_coord.user_turn_end()
 
     # Training data collection (text path) — background thread
     if TRAINING_DATA_ENABLED and reply_text:
@@ -2074,9 +2100,13 @@ def _shutdown_background_workers() -> None:
 
     Without this, the screen-awareness loop keeps capturing forever and
     DiscordVoiceRouter spontaneous timers keep firing — see audit BUG-6.
+    Models are unloaded last, once nothing is left that could reload them.
+    Safe to run twice (explicitly after ``bot.run`` and again from atexit).
     """
     try:
         _screen_stop_discord.set()
+        if _screen_thread_discord is not None:
+            _screen_thread_discord.join(timeout=3.0)
     except Exception:
         pass
     try:
@@ -2093,6 +2123,11 @@ def _shutdown_background_workers() -> None:
         stop_daily_sweep_thread(timeout=1.0)
     except Exception:
         pass
+    try:
+        get_background_scheduler().flush(timeout=10.0)
+    except Exception as e:
+        print(f"[BACKGROUND] flush on exit failed: {e}")
+    _ollama_coord.unload_all()
 
 
 atexit.register(_shutdown_background_workers)
@@ -2102,6 +2137,9 @@ def main():
     if not DISCORD_BOT_TOKEN:
         raise RuntimeError("RIN_DISCORD_BOT_TOKEN is not set in .env")
     bot.run(DISCORD_BOT_TOKEN)
+    # Run shutdown while the interpreter is still fully alive (the atexit
+    # hook is only a fallback).
+    _shutdown_background_workers()
 
 
 if __name__ == "__main__":

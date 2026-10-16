@@ -1,15 +1,17 @@
 # brains/orchestrator.py
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import Callable, Sequence, Dict, Any, Optional
+from dataclasses import dataclass, replace
+from typing import Callable, Sequence, Dict, Any, Optional, Tuple
 import time
 
 from contracts import Transcript, IntentResult, ResponseDraft, RuntimeState
+from brains.chat import ChatCallers, ChatResult
+from brains.expert import EXPERT_SYSTEM_PROMPT, ExpertCaller
 from brains.prompts import rin_system_prompt
 from brains.router import decide_route
-from brains.local_brain import OllamaConfig, ensure_server_running, ensure_model_pulled, chat as ollama_chat, chat_stream as ollama_chat_stream, vision_chat as ollama_vision_chat
-from brains.openai_brain import OpenAIChatConfig, is_ready as openai_ready, chat as openai_chat, chat_stream as openai_chat_stream
+from brains.local_brain import OllamaConfig, ensure_server_running, ensure_model_pulled, chat as ollama_chat, chat_stream as ollama_chat_stream, chat_messages as ollama_chat_messages, vision_chat as ollama_vision_chat
+from brains.openai_brain import OpenAIChatConfig, is_ready as openai_ready, ask as openai_ask, chat as openai_chat, chat_stream as openai_chat_stream, chat_messages as openai_chat_messages
 
 
 @dataclass(frozen=True)
@@ -38,17 +40,16 @@ class BrainKnobs:
     # Sampling
     ollama_temperature: float = 0.0
     ollama_repeat_penalty: float = 0.0
+    ollama_top_p: float = 0.0
+    ollama_top_k: int = 0
+    ollama_think: bool = False
 
     # Behavior
     fallback_to_cloud: bool = True
     print_router_debug: bool = False
 
-def build_brain_callers(*, knobs: BrainKnobs):
-    """
-    Returns call_local(user_text, system_prompt, meta) and call_openai(...)
-    so you can reuse the exact same brain plumbing for other tasks (e.g., memory decider).
-    """
-    ollama_cfg = OllamaConfig(
+def _ollama_chat_config(knobs: BrainKnobs) -> OllamaConfig:
+    return OllamaConfig(
         host=knobs.ollama_host,
         model=knobs.local_model_name,
         auto_start=knobs.ollama_auto_start,
@@ -57,11 +58,91 @@ def build_brain_callers(*, knobs: BrainKnobs):
         num_ctx=knobs.ollama_num_ctx,
         temperature=knobs.ollama_temperature,
         repeat_penalty=knobs.ollama_repeat_penalty,
+        top_p=knobs.ollama_top_p,
+        top_k=knobs.ollama_top_k,
+        think=knobs.ollama_think,
     )
-    openai_cfg = OpenAIChatConfig(
-        model=knobs.openai_chat_model,
-        store=knobs.openai_store,
+
+
+def _openai_chat_config(knobs: BrainKnobs) -> OpenAIChatConfig:
+    return OpenAIChatConfig(model=knobs.openai_chat_model, store=knobs.openai_store)
+
+
+def build_expert_caller(*, knobs: BrainKnobs) -> Optional[ExpertCaller]:
+    """The ``ask_expert`` backend from config, or None when escalation is off."""
+    from config import EXPERT_BACKEND, EXPERT_MAX_PER_HOUR, EXPERT_MODEL, EXPERT_REASONING_EFFORT
+
+    if EXPERT_BACKEND == "off":
+        return None
+    # Qwen's recommended sampling for thinking mode.
+    local_cfg = replace(_ollama_chat_config(knobs), think=True, temperature=0.6, top_p=0.95)
+
+    def local_ask(prompt: str) -> str:
+        ensure_server_running(local_cfg)
+        result = ollama_chat_messages(
+            local_cfg,
+            [{"role": "system", "content": EXPERT_SYSTEM_PROMPT}, {"role": "user", "content": prompt}],
+            timeout_s=180.0,
+        )
+        return result.content
+
+    cloud_ask = None
+    if EXPERT_MODEL and openai_ready():
+        def cloud_ask(prompt: str) -> str:
+            return openai_ask(
+                EXPERT_MODEL, EXPERT_SYSTEM_PROMPT, prompt,
+                reasoning_effort=EXPERT_REASONING_EFFORT, timeout_s=60.0,
+            )
+
+    return ExpertCaller(
+        backend=EXPERT_BACKEND,
+        cloud_ask=cloud_ask,
+        cloud_label=EXPERT_MODEL,
+        local_ask=local_ask,
+        local_label=f"{knobs.local_model_name} (thinking)",
+        max_per_hour=EXPERT_MAX_PER_HOUR,
     )
+
+
+def build_chat_callers(*, knobs: BrainKnobs) -> ChatCallers:
+    """Multi-turn, tool-capable chat callers (see ``brains.chat``)."""
+    ollama_cfg = _ollama_chat_config(knobs)
+    openai_cfg = _openai_chat_config(knobs)
+
+    def local(messages, *, tools=None, on_sentence=None, first_sentence_min_chars=0, meta=None) -> ChatResult:
+        t0 = time.perf_counter()
+        ensure_server_running(ollama_cfg)
+        ensure_model_pulled(ollama_cfg)
+        out = ollama_chat_messages(
+            ollama_cfg, messages, tools=tools,
+            on_sentence=on_sentence, first_sentence_min_chars=first_sentence_min_chars,
+        )
+        if meta is not None:
+            meta["local_s"] = meta.get("local_s", 0.0) + (time.perf_counter() - t0)
+        return out
+
+    def openai(messages, *, tools=None, on_sentence=None, first_sentence_min_chars=0, meta=None) -> ChatResult:
+        t0 = time.perf_counter()
+        if not openai_ready():
+            raise RuntimeError("OpenAI not ready (missing OPENAI_API_KEY and/or openai package).")
+        out = openai_chat_messages(
+            openai_cfg, messages, tools=tools,
+            on_sentence=on_sentence, first_sentence_min_chars=first_sentence_min_chars,
+        )
+        if meta is not None:
+            meta["openai_s"] = meta.get("openai_s", 0.0) + (time.perf_counter() - t0)
+        return out
+
+    return ChatCallers(local=local, openai=openai, expert=build_expert_caller(knobs=knobs))
+
+
+def build_brain_callers(*, knobs: BrainKnobs):
+    """
+    Returns call_local(user_text, system_prompt, meta) and call_openai(...)
+    so you can reuse the exact same brain plumbing for other tasks (e.g., memory decider).
+    """
+    ollama_cfg = _ollama_chat_config(knobs)
+    openai_cfg = _openai_chat_config(knobs)
 
     def call_local(user_text: str, system_prompt: str, meta: Dict[str, Any]) -> str:
         t0 = time.perf_counter()
@@ -128,14 +209,8 @@ def build_brain_callers(*, knobs: BrainKnobs):
         print("[BRAIN] WARNING: local_vision_model not set — falling back to local_model_name "
               f"({knobs.local_model_name}). This will fail if the model doesn't support images.")
         vision_model = knobs.local_model_name
-    vision_cfg = OllamaConfig(
-        host=knobs.ollama_host,
-        model=vision_model,
-        auto_start=knobs.ollama_auto_start,
-        auto_pull=knobs.ollama_auto_pull,
-        keep_alive=knobs.ollama_keep_alive,
-        num_ctx=knobs.ollama_num_ctx,
-    )
+    from brains.bootstrap import vision_ollama_config
+    vision_cfg = vision_ollama_config(host=knobs.ollama_host, model=vision_model)
 
     def call_local_vision(image_path: str, prompt: str, meta: Dict[str, Any]) -> str:
         """Analyze an image using the local Ollama multimodal model."""
@@ -146,6 +221,25 @@ def build_brain_callers(*, knobs: BrainKnobs):
         return out
 
     return call_local, call_openai, call_local_stream, call_openai_stream, call_local_vision
+
+def style_extras(user_text: str) -> Tuple[str, str]:
+    """Few-shot style examples and the A/B prompt variant (both off by default)."""
+    few_shot = ""
+    variant = ""
+    try:
+        from config import TRAINING_FEW_SHOT_ENABLED, TRAINING_FEW_SHOT_COUNT, TRAINING_PROMPT_AB_ENABLED
+        if TRAINING_FEW_SHOT_ENABLED:
+            from training.style_db import get_style_db
+            few_shot = get_style_db().get_few_shot_examples(user_text, n=TRAINING_FEW_SHOT_COUNT)
+        if TRAINING_PROMPT_AB_ENABLED:
+            from training.prompt_ab import get_current_variant
+            variant = get_current_variant()
+    except ImportError:
+        pass  # training deps not installed — expected in production
+    except Exception as e:
+        print(f"[TRAINING] few-shot/AB injection error: {e}")
+    return few_shot, variant
+
 
 def run_brain(
     transcript: Transcript,
@@ -164,24 +258,7 @@ def run_brain(
     overlapped TTS synthesis so the user hears the first sentence while the
     LLM is still generating the rest.
     """
-    # Dynamic few-shot injection from style DB
-    _few_shot = ""
-    _variant = ""
-    try:
-        from config import TRAINING_FEW_SHOT_ENABLED, TRAINING_FEW_SHOT_COUNT, TRAINING_PROMPT_AB_ENABLED
-        if TRAINING_FEW_SHOT_ENABLED:
-            from training.style_db import get_style_db
-            sdb = get_style_db()
-            _few_shot = sdb.get_few_shot_examples(
-                transcript.normalized_text, n=TRAINING_FEW_SHOT_COUNT,
-            )
-        if TRAINING_PROMPT_AB_ENABLED:
-            from training.prompt_ab import get_current_variant
-            _variant = get_current_variant()
-    except ImportError:
-        pass  # training deps not installed — expected in production
-    except Exception as _train_err:
-        print(f"[TRAINING] few-shot/AB injection error: {_train_err}")
+    _few_shot, _variant = style_extras(transcript.normalized_text)
 
     sys_prompt = rin_system_prompt(
         runtime_context=runtime_context,

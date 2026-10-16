@@ -126,11 +126,32 @@ def memory_trigger_should_run(user_text: str) -> bool:
 # as a pair so we can compile once and reference both compiled forms in
 # ``nlu_parse`` below.
 
-_RE_EXIT_MATCH = re.compile(r"\b(quit|exit)\b|\b(stop)\b.*\b(rin|listening)\b")
+# EXIT / SLEEP only fire when a whole sentence is the command ("Okay, please
+# quit.", "That's enough. Go to sleep.") and nothing but a sign-off follows.
+# Matching the words anywhere shut Rin down on "I'm gonna rage quit this game",
+# "where's the exit?", "I didn't sleep well" and "thanks Rin, what time is it?".
+_CLAUSE_SPLIT_RE = re.compile(r"[.!?;\n]+")
+_CLAUSE_LEAD_RE = re.compile(r"^(?:(?:hey|hi|yo|ok|okay|alright|so|and|now|well|um+|uh+|rin)\s+)+")
+
+_RE_EXIT_CLAUSE = re.compile(
+    r"^(?:please\s+)?(?:(?:can|could|would)\s+you\s+(?:please\s+)?|you\s+can\s+)?"
+    r"(?:quit|exit|shut\s*down|power\s+off|stop\s+listening|stop\s+rin)"
+    r"(?:\s+(?:now|please|rin|the\s+program|the\s+app|for\s+(?:now|today|the\s+day)))*$"
+)
 _RE_EXIT_STRIP = re.compile(r"\b(quit|exit)\b|\bstop\b.*\b(rin|listening)\b", re.IGNORECASE)
 
-_RE_SLEEP_MATCH = re.compile(r"\b(go\s+idle|sleep)\b|\bthanks?\s+rin\b")
+_RE_SLEEP_CLAUSE = re.compile(
+    r"^(?:please\s+)?(?:(?:can|could|would)\s+you\s+(?:please\s+)?|you\s+can\s+|time\s+to\s+)?"
+    r"(?:go\s+(?:to\s+)?sleep|go\s+idle|sleep(?:\s+mode)?)"
+    r"(?:\s+(?:now|please|rin|for\s+(?:now|a\s+bit|a\s+while)))*$"
+    r"|^(?:thanks?|thank\s+you)\s+rin(?:\s+that'?s\s+(?:all|it))?$"
+)
 _RE_SLEEP_STRIP = re.compile(r"\b(go\s+idle|sleep)\b|\bthanks?\s+rin\b", re.IGNORECASE)
+
+_RE_SIGN_OFF = re.compile(
+    r"^(?:good\s*night|night|bye|bye\s+bye|goodbye|see\s+(?:you|ya)(?:\s+later)?|later|"
+    r"thanks?|thank\s+you|love\s+you|sweet\s+dreams)(?:\s+rin)?$"
+)
 
 _RE_VOICE_ENROLL_MATCH = (
     re.compile(r"\b(enroll|register|set\s*up|setup|train)\s+(my\s+)?voice\b"),
@@ -185,14 +206,27 @@ _RE_MEM_TOGGLE_ON_STRIP = re.compile(r"\b(turn|set)\s+memory\s+(on|enable)\b|\b(
 _RE_MEM_TOGGLE_OFF_MATCH = re.compile(r"\b(turn|set)\s+memory\s+(off|disable)\b")
 _RE_MEM_TOGGLE_OFF_STRIP = re.compile(r"\b(turn|set)\s+memory\s+(off|disable)\b|\b(memory off|disable memory)\b", re.IGNORECASE)
 
-_RE_PRIVACY_LATCH = (
-    re.compile(r"\b(don'?t|do\s*not|never)\s+(remember|save)\b"),
-    re.compile(r"\bforget\s+(this|that)\b(?:\s+please)?\s*(?:$|[.!?])"),
-    re.compile(r"\bprivate\b"),
+# Privacy latch phrases. A bare "private" ("private match") or "I don't
+# remember that" (the user forgetting) must not mark the turn off-record.
+_RE_PRIVACY_PHRASES = (
+    re.compile(
+        r"\b(?:keep\s+(?:this|that|it)\s+(?:private|between\s+us)|(?:this|that)\s+is\s+private"
+        r"|that'?s\s+private|between\s+you\s+and\s+me|just\s+between\s+us)\b"
+    ),
     re.compile(r"\boff\s+the\s+record\b"),
 )
+_RE_PRIVACY_DONT_SAVE = re.compile(
+    r"\b(?:don'?t|do\s+not|never)\s+(?:remember|save|store)\s+(?:this|that|it|any\s+of\s+(?:this|that))\b"
+)
+_RE_PRIVACY_FIRST_PERSON = re.compile(
+    r"\b(?:i|we|you|they|he|she)\s+(?:really\s+|just\s+|still\s+)?(?:don'?t|do\s+not|never)\s+(?:remember|save)\b"
+)
+_RE_PRIVACY_FORGET_THIS = re.compile(r"\bforget\s+(this|that)\b(?:\s+please)?\s*(?:$|[.!?])")
+# "Don't forget (that) X" asks Rin to remember X — never a delete or a privacy latch.
+_RE_DONT_FORGET = re.compile(r"\b(?:don'?t|do\s+not|never|won'?t)\s+forget\b")
 _RE_PRIVACY_LATCH_STRIP = re.compile(
-    r"\b(don'?t|do\s*not|never)\s+(remember|save)\b|\bforget\s+(this|that)\b|\bprivate\b|\boff\s+the\s+record\b",
+    r"\b(don'?t|do\s*not|never)\s+(remember|save|store)\b|\bforget\s+(this|that)\b"
+    r"|\bkeep\s+(?:this|that|it)\s+private\b|\boff\s+the\s+record\b",
     re.IGNORECASE,
 )
 
@@ -213,7 +247,7 @@ _FUZZY_DELETE_PATTERNS = [
 ]
 _RE_FUZZY_QUERY_PREFIX = re.compile(r"^(that|the|my|i)\s+")
 
-_RE_TODAY_MEM = re.compile(r"\b(remember|memories|memory)\b")
+_RE_TODAY_MEM = re.compile(r"\b(?:what\s+(?:do|did)\s+you\s+remember|do\s+you\s+remember|memor(?:y|ies))\b")
 _RE_TODAY_MEM_STRIP = re.compile(
     r"\b(remember|memories|memory)\b.*\btoday\b|\btoday\b.*\b(remember|memories|memory)\b",
     re.IGNORECASE,
@@ -298,10 +332,30 @@ _QUESTION_WORDS = ("what", "which", "how", "why", "when")
 # Regex-based NLU (fast path)
 # ---------------------------------------------------------------------------
 
+def _command_clauses(raw: str) -> List[str]:
+    """Split an utterance into canonical sentences with leading fillers removed."""
+    clauses: List[str] = []
+    for part in _CLAUSE_SPLIT_RE.split(raw or ""):
+        clause = _CLAUSE_LEAD_RE.sub("", canon(part)).strip()
+        if clause:
+            clauses.append(clause)
+    return clauses
+
+
+def _ends_with_command(clauses: List[str], pattern: re.Pattern) -> bool:
+    """True if a clause matches ``pattern`` and only sign-offs follow it."""
+    for i in range(len(clauses) - 1, -1, -1):
+        if pattern.match(clauses[i]):
+            return all(_RE_SIGN_OFF.match(c) for c in clauses[i + 1:])
+    return False
+
+
 def nlu_parse(text: str, *, trace_id: str) -> NLUResult:
     """Parse user text for known intents/actions using precompiled regex patterns."""
     raw = normalize_text(text)
     s = canon(raw)
+    clauses = _command_clauses(raw)
+    dont_forget = bool(_RE_DONT_FORGET.search(s))
 
     actions: List[ActionRequest] = []
     residual = raw
@@ -312,12 +366,12 @@ def nlu_parse(text: str, *, trace_id: str) -> NLUResult:
         residual = _WS_RE.sub(" ", residual).strip()
 
     # ---- EXIT
-    if _RE_EXIT_MATCH.search(s):
+    if _ends_with_command(clauses, _RE_EXIT_CLAUSE):
         actions.append(ActionRequest(type="EXIT", payload={}, confidence=0.95, source="nlu"))
         strip(_RE_EXIT_STRIP)
 
     # ---- SLEEP
-    if _RE_SLEEP_MATCH.search(s):
+    if _ends_with_command(clauses, _RE_SLEEP_CLAUSE):
         actions.append(ActionRequest(type="SLEEP", payload={}, confidence=0.95, source="nlu"))
         strip(_RE_SLEEP_STRIP)
 
@@ -361,13 +415,21 @@ def nlu_parse(text: str, *, trace_id: str) -> NLUResult:
         strip(_RE_MEM_TOGGLE_OFF_STRIP)
 
     # ---- MEMORY turn privacy latch
-    if any(p.search(s) for p in _RE_PRIVACY_LATCH):
+    privacy_patterns = list(_RE_PRIVACY_PHRASES)
+    if not _RE_PRIVACY_FIRST_PERSON.search(s):
+        privacy_patterns.append(_RE_PRIVACY_DONT_SAVE)
+    if not dont_forget:
+        privacy_patterns.append(_RE_PRIVACY_FORGET_THIS)
+    if any(p.search(s) for p in privacy_patterns):
         actions.append(ActionRequest(type="MEMORY_TURN", payload={"allow": False}, confidence=0.95, source="nlu"))
         strip(_RE_PRIVACY_LATCH_STRIP)
 
     if _RE_REMEMBER_THIS.search(s) and not _RE_REMEMBER_THIS_NEG.search(s):
         actions.append(ActionRequest(type="MEMORY_TURN", payload={"allow": True}, confidence=0.95, source="nlu"))
         strip(_RE_REMEMBER_THIS)
+
+    if dont_forget and not any(a.type == "MEMORY_TURN" for a in actions):
+        actions.append(ActionRequest(type="MEMORY_TURN", payload={"allow": True}, confidence=0.9, source="nlu"))
 
     # ---- MEMORY delete (exact + fuzzy)
     m = _RE_MEM_DELETE_EXACT.search(s)
@@ -378,7 +440,7 @@ def nlu_parse(text: str, *, trace_id: str) -> NLUResult:
             actions.append(ActionRequest(type="MEMORY_DELETE", payload={"mtype": mtype, "key": key}, confidence=0.95, source="nlu"))
             strip(_RE_MEM_DELETE_EXACT_STRIP)
 
-    for pattern, group_idx in _FUZZY_DELETE_PATTERNS:
+    for pattern, group_idx in ([] if dont_forget else _FUZZY_DELETE_PATTERNS):
         mm = pattern.search(s)
         if mm:
             query = (mm.group(group_idx) or "").strip()

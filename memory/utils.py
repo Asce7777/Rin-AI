@@ -8,6 +8,14 @@ from runtime.text_utils import safe_json_loads  # noqa: F401
 def clamp(x: float, lo: float, hi: float) -> float:
     return max(lo, min(hi, float(x)))
 
+
+def default_ttl(mtype: str) -> int:
+    if mtype == "profile":
+        return 3650
+    if mtype in {"preference", "fact"}:
+        return 365
+    return 90
+
 def normalize_key(k: str) -> str:
     return " ".join((k or "").strip().lower().split())
 

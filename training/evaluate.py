@@ -177,7 +177,7 @@ def evaluate_model(
     model_name: str,
     prompts: Optional[List[Dict[str, str]]] = None,
     system_prompt: str = "",
-    ollama_host: str = "http://localhost:11434",
+    ollama_host: str = "http://127.0.0.1:11434",
 ) -> List[EvalResult]:
     """
     Run evaluation prompts against a specific Ollama model.
@@ -214,6 +214,7 @@ def evaluate_model(
                 {"role": "user", "content": prompt_text},
             ],
             "stream": False,
+            "think": False,
         }).encode("utf-8")
 
         req = urllib.request.Request(

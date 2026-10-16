@@ -41,12 +41,6 @@ class TTS:
             raise RuntimeError("AZURE_SPEECH_REGION is not set (check your .env).")
 
         self._lock = threading.Lock()
-        # Separate lock for the file-output streaming pipeline so it doesn't
-        # contend with `speak()` (which holds ``_lock`` for direct playback).
-        # Audit §5: ``synthesize_to_file`` previously had no synchronization;
-        # the streaming TTS worker is single-threaded today but other callers
-        # could race against the shared SpeechConfig.
-        self._file_lock = threading.Lock()
         self._synth: Optional[speechsdk.SpeechSynthesizer] = None
 
         self._speech_config = speechsdk.SpeechConfig(subscription=self.key, region=self.region)
@@ -55,24 +49,21 @@ class TTS:
         self._mood_energy: float = 0.5
         self._mood_valence: float = 0.0
 
-        # Pre-warm the Azure Speech WebSocket connection so the first call
-        # doesn't pay TLS+auth handshake cost (~300-800ms) — see audit
-        # LAT-3. We hold a long-lived "probe" synthesizer with no audio
-        # output and open its connection eagerly. Per-call file-bound
-        # synthesizers reuse the same speech_config and benefit from the
-        # already-warm endpoint.
-        self._warm_synth: Optional[speechsdk.SpeechSynthesizer] = None
-        self._warm_connection = None
+        # Open the streaming pipeline's Azure connection now (TLS + auth is
+        # ~0.3-0.8 s) so the first sentence of the first reply doesn't wait on it.
+        from audio.azure_tts import prewarm_synthesizer
+        threading.Thread(
+            target=prewarm_synthesizer, args=(self._speech_config,), daemon=True, name="tts-prewarm",
+        ).start()
+
+    def ensure_reaction_clips(self) -> int:
+        """Generate any missing cached reaction clips (Discord does this on join)."""
         try:
-            self._warm_synth = speechsdk.SpeechSynthesizer(
-                speech_config=self._speech_config,
-                audio_config=None,
-            )
-            from azure.cognitiveservices.speech.connection import Connection
-            self._warm_connection = Connection.from_speech_synthesizer(self._warm_synth)
-            self._warm_connection.open(True)
+            from audio.reactions import generate_all_reactions
+            return generate_all_reactions(self._speech_config, self.voice)
         except Exception as e:
-            print(f"[TTS] connection prewarm skipped: {e}")
+            print(f"[REACTIONS] generation error: {e}")
+            return 0
 
     def update_mood(self, energy: float, valence: float) -> None:
         """Update the mood state used for SSML prosody modulation."""
@@ -87,26 +78,28 @@ class TTS:
         back-to-back so audio starts before the full response is ready.
 
         Delegates to the shared ``audio.azure_tts`` helper (same synthesis
-        path as Discord) so the two surfaces can't drift apart.
+        path as Discord) so the two surfaces can't drift apart. Safe to call
+        from several threads: each call takes its own pooled synthesizer.
         """
         try:
             from audio.azure_tts import synthesize_to_wav_file
-            with self._file_lock:
-                return synthesize_to_wav_file(
-                    self._speech_config,
-                    text,
-                    _TTS_WAV_DIR,
-                    voice=self.voice,
-                    tone=tone_name,
-                    mood_energy=self._mood_energy,
-                    mood_valence=self._mood_valence,
-                )
+            return synthesize_to_wav_file(
+                self._speech_config,
+                text,
+                _TTS_WAV_DIR,
+                voice=self.voice,
+                tone=tone_name,
+                mood_energy=self._mood_energy,
+                mood_valence=self._mood_valence,
+            )
         except Exception as e:
             print(f"[TTS] synthesize_to_file error: {e}")
             return None
 
     def speak(self, text: str, stop_event: Optional[threading.Event] = None) -> None:
-        text = (text or "").strip()
+        from runtime.speech_effects import clean_for_speech
+
+        text = clean_for_speech((text or "").strip())
         if not text:
             return
 

@@ -1,10 +1,11 @@
 from __future__ import annotations
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Sequence, Tuple
 import re
 
 from .db import MemoryStoreSQLite as MemoryStore
 from .schemas import MemoryItem
 from .utils import safe_json_loads, clamp, normalize_key, normalize_value
+from .utils import default_ttl as _default_ttl
 
 # ---- Memory post-filter (prevents identity spam + repeats) ----
 
@@ -111,18 +112,6 @@ Rules:
 - Return JSON only. No extra text.
 """
 
-def _default_ttl(mtype: str) -> int:
-    if mtype == "profile":
-        return 3650
-    if mtype == "preference":
-        return 365
-    if mtype == "fact":
-        return 365
-    if mtype == "commitment":
-        return 90
-    return 90
-
-
 def _extract_negative_facts(user_text: str) -> List[Dict[str, Any]]:
     s = (user_text or "").strip()
     if not s:
@@ -168,13 +157,22 @@ def _should_be_provisional(*, user_text: str, actions_executed: List[Dict[str, A
         "remember", "from now on", "call me", "my name is",
         "i prefer", "i like", "i don't like", "i love", "i enjoy",
         "i hate", "i dislike", "always", "never", "timezone",
-        "my favorite", "my favourite",
+        "my favorite", "my favourite", "don't forget", "do not forget",
     ]
     if any(t in s for t in explicit_substrings):
         return False
 
     # Pattern-based: "my X is Y" (e.g., "my favorite game is Elden Ring")
     if re.search(r"\bmy\s+\w+(?:\s+\w+)?\s+is\b", s):
+        return False
+
+    # First-person statements ("I work nights", "I just adopted a cat") are the
+    # user telling Rin directly, not something she inferred.
+    if re.search(
+        r"\bi(?:'m|\s+am|\s+(?:just\s+|recently\s+|finally\s+)?(?:have|own|work|live|study|play|"
+        r"adopted|got|bought|moved|started|finished|joined|switched|graduated|married))\b",
+        s,
+    ):
         return False
 
     # Otherwise treat as unprompted learning => provisional
@@ -192,11 +190,36 @@ def decide_and_write_memory(
     actions_executed: List[Dict[str, Any]] | None = None,
     user_display_name: str = "",
 ) -> Dict[str, Any]:
+    return decide_and_write_memory_turns(
+        store=store,
+        user_id=user_id,
+        turns=[(user_text, assistant_text)],
+        decider_call=decider_call,
+        decider_source=decider_source,
+        allow_store_assistant_commitments=allow_store_assistant_commitments,
+        actions_executed=actions_executed,
+        user_display_name=user_display_name,
+    )
+
+
+def decide_and_write_memory_turns(
+    *,
+    store: MemoryStore,
+    user_id: str,
+    turns: Sequence[Tuple[str, str]],
+    decider_call,  # fn(convo_text, sys_prompt)->str
+    decider_source: str,
+    allow_store_assistant_commitments: bool,
+    actions_executed: List[Dict[str, Any]] | None = None,
+    user_display_name: str = "",
+) -> Dict[str, Any]:
+    """One decider pass over several ``(user_text, assistant_text)`` turns."""
     # Use the user's actual name in the conversation template so the LLM
     # references them by name (not the generic "USER") in evidence fields.
     raw_name = user_display_name.strip() if user_display_name else user_id
     name_label = raw_name.title() if raw_name else "User"
-    convo = f"CONVERSATION:\n{name_label}: {user_text}\nASSISTANT: {assistant_text}\n"
+    convo = "CONVERSATION:\n" + "".join(f"{name_label}: {u}\nASSISTANT: {a}\n" for u, a in turns)
+    user_text = "\n".join(u for u, _ in turns if u)
     raw = ""
     errors: Dict[str, str] = {}
     written: List[Dict[str, Any]] = []
@@ -241,7 +264,7 @@ def decide_and_write_memory(
             errors["schema"] = "empty_items_with_should_write"
 
     if not should_write:
-        neg_items = _extract_negative_facts(user_text)
+        neg_items = [item for u, _ in turns for item in _extract_negative_facts(u)]
         if not neg_items:
             return {"wrote": 0, "written": [], "errors": {}, "raw": raw[:400]}
         items = neg_items
@@ -252,7 +275,7 @@ def decide_and_write_memory(
         return {"wrote": 0, "written": [], "errors": {"schema": "items_not_list"}, "raw": raw[:400]}
 
     if not items:
-        neg_items = _extract_negative_facts(user_text)
+        neg_items = [item for u, _ in turns for item in _extract_negative_facts(u)]
         if not neg_items:
             return {"wrote": 0, "written": [], "errors": {}, "raw": raw[:400]}
         items = neg_items
@@ -360,7 +383,6 @@ def decide_and_write_memory(
         
         if provisional:
             conf = min(conf, 0.55)
-            ttl = min(ttl, 7)
             meta2 = {"decider": decider_source, "status": "provisional"}
         else: 
             meta2 = {"decider": decider_source, "status": "confirmed"}

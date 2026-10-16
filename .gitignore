@@ -24,6 +24,9 @@ screenshots/
 # Generated images (vision / image-gen outputs)
 generated_images/
 
+# Rin's file-tool sandbox
+rin_workspace/
+
 # TTS wav output dirs (recreated at runtime)
 cli_tts/
 discord_tts/

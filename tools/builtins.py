@@ -23,8 +23,6 @@ from config import (
     SERPER_SEARCH_KEY,
     VISION_MODEL,
     VISION_BACKEND,
-    LOCAL_VISION_MODEL,
-    OLLAMA_HOST,
     WEB_SEARCH_PROVIDER,
 )
 from tools.permissions import is_path_allowed
@@ -76,8 +74,8 @@ def build_default_registry() -> ToolRegistry:
                 args_schema={
                     "type": "object",
                     "properties": {
-                        "query": {"type": "string"},
-                        "max_results": {"type": "integer"},
+                        "query": {"type": "string", "description": "What to search for."},
+                        "max_results": {"type": "integer", "description": "1-10, default 5."},
                     },
                     "required": ["query"],
                 },
@@ -92,11 +90,21 @@ def build_default_registry() -> ToolRegistry:
         ToolDefinition(
             schema=ToolSchema(
                 name="read_file",
-                description="Read a text file from disk.",
+                description=(
+                    "Read a text file and see its contents — e.g. a file in the user's project "
+                    "(config.py, main.py, notes) or one in your rin_workspace folder."
+                ),
                 args_schema={
                     "type": "object",
                     "properties": {
-                        "path": {"type": "string"},
+                        "path": {
+                            "type": "string",
+                            "description": "Path relative to the project folder or your rin_workspace folder.",
+                        },
+                        "find": {
+                            "type": "string",
+                            "description": "Only return lines containing these words, with line numbers. Use for big files.",
+                        },
                         "max_chars": {"type": "integer"},
                     },
                     "required": ["path"],
@@ -131,13 +139,13 @@ def build_default_registry() -> ToolRegistry:
         ToolDefinition(
             schema=ToolSchema(
                 name="write_file",
-                description="Create or overwrite a text file.",
+                description="Create or overwrite a text file in your rin_workspace folder.",
                 args_schema={
                     "type": "object",
                     "properties": {
-                        "path": {"type": "string"},
+                        "path": {"type": "string", "description": "File name, relative to rin_workspace."},
                         "content": {"type": "string"},
-                        "append": {"type": "boolean"},
+                        "append": {"type": "boolean", "description": "Add to the end instead of overwriting."},
                     },
                     "required": ["path", "content"],
                 },
@@ -175,11 +183,11 @@ def build_default_registry() -> ToolRegistry:
         ToolDefinition(
             schema=ToolSchema(
                 name="delete_file",
-                description="Delete a file from disk.",
+                description="Delete a file from your rin_workspace folder.",
                 args_schema={
                     "type": "object",
                     "properties": {
-                        "path": {"type": "string"},
+                        "path": {"type": "string", "description": "File name, relative to rin_workspace."},
                     },
                     "required": ["path"],
                 },
@@ -204,7 +212,7 @@ def build_default_registry() -> ToolRegistry:
                 args_schema={
                     "type": "object",
                     "properties": {
-                        "url": {"type": "string"},
+                        "url": {"type": "string", "description": "Full http(s) URL."},
                     },
                     "required": ["url"],
                 },
@@ -240,11 +248,11 @@ def build_default_registry() -> ToolRegistry:
         ToolDefinition(
             schema=ToolSchema(
                 name="analyze_screenshot",
-                description="Capture a screenshot and analyze it with vision AI.",
+                description="Look at the user's screen right now and answer a question about it.",
                 args_schema={
                     "type": "object",
                     "properties": {
-                        "question": {"type": "string"},
+                        "question": {"type": "string", "description": "What to find out about the screen."},
                         "path": {"type": "string"},
                     },
                     "required": ["question"],
@@ -552,9 +560,37 @@ def _default_screenshot_path() -> str:
 def _ensure_write_path(path: Path, ctx: ToolContext) -> None:
     if not ctx.permissions:
         raise ValueError("permissions_missing")
-    if not is_path_allowed(path, ctx.permissions.allowed_write_roots):
+    roots = set(ctx.permissions.allowed_write_roots) | set(ctx.permissions.media_write_roots)
+    if not is_path_allowed(path, roots):
         raise ValueError("path_not_allowed")
     path.parent.mkdir(parents=True, exist_ok=True)
+
+
+def _tool_path(raw: str, ctx: ToolContext, *, write: bool) -> Path:
+    """Resolve a file-tool path; relative paths live in Rin's workspace folder."""
+    p = Path(raw)
+    ws = ctx.permissions.workspace_dir if ctx.permissions else None
+    if p.is_absolute() or ws is None:
+        return p
+    if p.parts and p.parts[0].lower() == ws.name.lower():
+        p = Path(*p.parts[1:]) if len(p.parts) > 1 else Path(".")
+    in_ws = ws / p
+    if write or in_ws.exists():
+        return in_ws
+    return p
+
+
+def _display_path(path: Path, ctx: ToolContext) -> str:
+    """Short path for replies — summaries of simple tools are spoken verbatim."""
+    ws = ctx.permissions.workspace_dir if ctx.permissions else None
+    for base in (ws, Path.cwd()):
+        if base is None:
+            continue
+        try:
+            return str(path.resolve().relative_to(base.resolve()))
+        except ValueError:
+            continue
+    return str(path)
 
 
 def _generate_image(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
@@ -605,10 +641,11 @@ def _analyze_screenshot(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any
 
 
 def _analyze_image(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
-    path = Path((args.get("path") or "").strip())
+    raw = (args.get("path") or "").strip()
     question = (args.get("question") or "").strip()
-    if not path:
+    if not raw:
         raise ValueError("path_empty")
+    path = _tool_path(raw, ctx, write=False)
     if not question:
         raise ValueError("question_empty")
     if not ctx.permissions:
@@ -619,7 +656,7 @@ def _analyze_image(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
         raise ValueError("not_found")
     data = path.read_bytes()
     analysis = _analyze_image_bytes(data, question)
-    return {"path": str(path), "analysis": analysis}
+    return {"path": _display_path(path, ctx), "analysis": analysis}
 
 
 def _analyze_image_bytes(data: bytes, question: str) -> str:
@@ -654,8 +691,9 @@ def _analyze_image_bytes_local(data: bytes, question: str) -> str:
 def _local_vision_chat(image_path: str, question: str) -> str:
     """Run the local Ollama vision model against an image file."""
     try:
-        from brains.local_brain import OllamaConfig, vision_chat, ensure_server_running
-        cfg = OllamaConfig(host=OLLAMA_HOST, model=LOCAL_VISION_MODEL, auto_start=True)
+        from brains.bootstrap import vision_ollama_config
+        from brains.local_brain import vision_chat, ensure_server_running
+        cfg = vision_ollama_config()
         ensure_server_running(cfg)
         return vision_chat(cfg, image_path, question)
     except Exception as e:
@@ -687,9 +725,10 @@ def _summarize_analyze_screenshot(data: Dict[str, Any]) -> str:
 
 
 def _read_file(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
-    path = Path((args.get("path") or "").strip())
-    if not path:
+    raw = (args.get("path") or "").strip()
+    if not raw:
         raise ValueError("path_empty")
+    path = _tool_path(raw, ctx, write=False)
     if not ctx.permissions:
         raise ValueError("permissions_missing")
     if not is_path_allowed(path, ctx.permissions.allowed_read_roots):
@@ -702,9 +741,18 @@ def _read_file(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
     max_chars = max(200, min(max_chars, 20_000))
     size = path.stat().st_size
     text = path.read_text(encoding="utf-8", errors="ignore")
+    find = str(args.get("find") or "").strip()
+    if find:
+        return {
+            "path": _display_path(path, ctx),
+            "content": _matching_lines(text, find) or f"No lines contain '{find}'.",
+            "over_limit": False,
+            "size_bytes": size,
+            "find": find,
+        }
     over_limit = size > max_chars
     return {
-        "path": str(path),
+        "path": _display_path(path, ctx),
         "content": text,
         "over_limit": over_limit,
         "size_bytes": size,
@@ -712,10 +760,26 @@ def _read_file(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
     }
 
 
+def _matching_lines(text: str, find: str, *, limit: int = 40) -> str:
+    """Numbered lines containing every word of ``find`` (underscores count as spaces)."""
+    words = [w for w in re.split(r"\W+", find.lower().replace("_", " ")) if w]
+    if not words:
+        return ""
+    hits: List[str] = []
+    for n, line in enumerate(text.splitlines(), start=1):
+        normalized = re.sub(r"[_\-]+", " ", line.lower())
+        if all(w in normalized for w in words):
+            hits.append(f"{n}: {line.strip()[:200]}")
+            if len(hits) >= limit:
+                break
+    return "\n".join(hits)
+
+
 def _read_file_full(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
-    path = Path((args.get("path") or "").strip())
-    if not path:
+    raw = (args.get("path") or "").strip()
+    if not raw:
         raise ValueError("path_empty")
+    path = _tool_path(raw, ctx, write=False)
     if not ctx.permissions:
         raise ValueError("permissions_missing")
     if not is_path_allowed(path, ctx.permissions.allowed_read_roots):
@@ -725,7 +789,7 @@ def _read_file_full(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
     if path.is_dir():
         raise ValueError("is_directory")
     text = path.read_text(encoding="utf-8", errors="ignore")
-    return {"path": str(path), "content": text, "over_limit": False}
+    return {"path": _display_path(path, ctx), "content": text, "over_limit": False}
 
 
 def _summarize_read_file(data: Dict[str, Any]) -> str:
@@ -735,10 +799,11 @@ def _summarize_read_file(data: Dict[str, Any]) -> str:
 
 
 def _write_file(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
-    path = Path((args.get("path") or "").strip())
+    raw = (args.get("path") or "").strip()
     content = args.get("content")
-    if not path:
+    if not raw:
         raise ValueError("path_empty")
+    path = _tool_path(raw, ctx, write=True)
     if not isinstance(content, str):
         raise ValueError("content_invalid")
     if not ctx.permissions:
@@ -761,7 +826,7 @@ def _write_file(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
             f.write(content)
     else:
         path.write_text(content, encoding="utf-8")
-    return {"path": str(path), "bytes": len(content.encode("utf-8")), "append": append}
+    return {"path": _display_path(path, ctx), "bytes": len(content.encode("utf-8")), "append": append}
 
 
 def _summarize_write_file(data: Dict[str, Any]) -> str:
@@ -769,10 +834,11 @@ def _summarize_write_file(data: Dict[str, Any]) -> str:
 
 
 def _write_file_chunk(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
-    path = Path((args.get("path") or "").strip())
+    raw = (args.get("path") or "").strip()
     content = args.get("content")
-    if not path:
+    if not raw:
         raise ValueError("path_empty")
+    path = _tool_path(raw, ctx, write=True)
     if not isinstance(content, str):
         raise ValueError("content_invalid")
     if not ctx.permissions:
@@ -803,7 +869,7 @@ def _write_file_chunk(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
         with path.open(mode, encoding="utf-8") as f:
             f.write(content)
     return {
-        "path": str(path),
+        "path": _display_path(path, ctx),
         "bytes": len(content.encode("utf-8")),
         "append": append,
         "chunk_index": args.get("chunk_index"),
@@ -821,9 +887,10 @@ def _summarize_write_file_chunk(data: Dict[str, Any]) -> str:
 
 
 def _delete_file(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
-    path = Path((args.get("path") or "").strip())
-    if not path:
+    raw = (args.get("path") or "").strip()
+    if not raw:
         raise ValueError("path_empty")
+    path = _tool_path(raw, ctx, write=True)
     if not ctx.permissions:
         raise ValueError("permissions_missing")
     if not ctx.permissions.allow_delete:
@@ -835,7 +902,7 @@ def _delete_file(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
     if path.is_dir():
         raise ValueError("is_directory")
     path.unlink()
-    return {"path": str(path)}
+    return {"path": _display_path(path, ctx)}
 
 
 def _summarize_delete_file(data: Dict[str, Any]) -> str:
@@ -856,7 +923,9 @@ def _open_url(args: Dict[str, Any], _ctx: ToolContext) -> Dict[str, Any]:
 
 
 def _summarize_open_url(data: Dict[str, Any]) -> str:
-    return f"opened {data.get('url')}"
+    # Spoken verbatim on the fast path, so say the site, not the full URL.
+    host = urllib.parse.urlparse(str(data.get("url") or "")).netloc
+    return f"Opened {host.removeprefix('www.') or data.get('url')}."
 
 
 def _play_music(args: Dict[str, Any], _ctx: ToolContext) -> Dict[str, Any]:

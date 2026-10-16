@@ -41,6 +41,28 @@ class ToolExecutor:
         # (Discord voice worker + CLI turn + background loops).
         self._limits_lock = threading.Lock()
 
+    def requires_confirmation(self, name: str) -> bool:
+        tool_def = self._registry.get(name)
+        return bool(tool_def and tool_def.schema.requires_confirmation)
+
+    def tool_specs(self, names: Iterable[str]) -> List[Dict[str, Any]]:
+        """Function-calling definitions (Ollama / OpenAI format) for ``names``."""
+        specs: List[Dict[str, Any]] = []
+        for name in names:
+            tool_def = self._registry.get(name)
+            if tool_def is None:
+                continue
+            schema = tool_def.schema
+            specs.append({
+                "type": "function",
+                "function": {
+                    "name": schema.name,
+                    "description": schema.description,
+                    "parameters": schema.args_schema,
+                },
+            })
+        return specs
+
     def execute(
         self,
         name: str,

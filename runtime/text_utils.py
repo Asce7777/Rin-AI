@@ -178,7 +178,12 @@ def handle_runtime_query(text: str, state: "RuntimeState") -> Optional[str]:
 
     _BRAIN_KW = ("brain", "model", "llm", "chat mode")
     if any(k in s for k in _BRAIN_KW):
-        from config import LOCAL_MODEL_NAME, OPENAI_CHAT_MODEL
+        from config import LOCAL_MODEL_NAME, NATIVE_TOOLS_ENABLED, OPENAI_CHAT_MODEL
+        if state.chat_mode == "auto" and NATIVE_TOOLS_ENABLED:
+            from brains.expert import describe_expert_config
+            expert = describe_expert_config()
+            tail = f" and call in my expert ({expert}) for the hard stuff" if expert else ""
+            return f"I'm in auto mode — I think with local Ollama ({LOCAL_MODEL_NAME}){tail}."
         if state.chat_mode == "auto":
             return (
                 f"I'm in auto mode — I route simple queries to local Ollama "
@@ -197,6 +202,28 @@ def handle_runtime_query(text: str, state: "RuntimeState") -> Optional[str]:
     return None
 
 
+# Phrases where Rin says she is doing / did a web action. The verb has to be
+# the action itself: "I'm always open to a debate" or "let me know if you want
+# the web version" are not tool claims.
+_TOOL_CLAIM_RES = (
+    re.compile(
+        r"\b(?:I'?ll|I\s+will|let\s+me|I'?m\s+going\s+to|I'?m\s+gonna)\s+(?:go\s+ahead\s+and\s+)?"
+        r"(?:open|search|look\s+(?:it\s+|that\s+)?up|google|pull\s+up|browse"
+        r"|check\s+(?:the\s+)?(?:web|internet|online))\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\bI'?m\s+(?:now\s+)?(?:opening|searching|looking\s+(?:it\s+|that\s+)?up|googling|pulling\s+up|browsing)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\bI(?:'ve|\s+have)?\s+(?:just\s+)?(?:opened|searched|looked\s+(?:it\s+|that\s+)?up|googled|pulled\s+up)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(r"(?:^|[.!?]\s+)(?:Opening|Searching|Googling|Pulling\s+up|Looking\s+up)\b"),
+)
+
+
 def reply_claims_tool_use(text: str) -> bool:
     s = (text or "").strip()
     if not s:
@@ -205,10 +232,4 @@ def reply_claims_tool_use(text: str) -> bool:
         return False
     if re.search(r"\b(do you want|should I|would you like|can I|I can do that|proceed\?)\b", s, re.IGNORECASE):
         return False
-    return bool(
-        re.search(
-            r"\b(I'll|I will|I'm|I am|Let me|Checking|Opening|Searching|I'll go ahead)\b.*\b(search|web|google|open|website|browser)\b",
-            s,
-            re.IGNORECASE,
-        )
-    )
+    return any(p.search(s) for p in _TOOL_CLAIM_RES)

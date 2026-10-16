@@ -7,6 +7,7 @@ it on one of the entry points.
 """
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from typing import Optional
 
@@ -22,7 +23,6 @@ from config import (
     TOOLS_RATE_LIMIT_PER_MIN,
 )
 from tools import ToolAuditLogger, ToolExecutor, build_default_registry, default_permissions
-from tools.permissions import ToolPermissions
 
 
 def build_tool_executor(*, workspace_root: Optional[Path] = None) -> Optional[ToolExecutor]:
@@ -57,12 +57,7 @@ def build_tool_executor(*, workspace_root: Optional[Path] = None) -> Optional[To
 
     perms = default_permissions(root)
     if TOOLS_ALLOW_DELETE:
-        perms = ToolPermissions(
-            allowed_read_roots=perms.allowed_read_roots,
-            allowed_write_roots=perms.allowed_write_roots,
-            allow_delete=True,
-            max_total_arg_bytes=perms.max_total_arg_bytes,
-        )
+        perms = replace(perms, allow_delete=True)
 
     return ToolExecutor(
         registry=registry,

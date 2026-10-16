@@ -10,7 +10,7 @@ import time
 import re
 import threading
 import wave
-from typing import Dict, Any, Optional, Protocol, Tuple, List
+from typing import Callable, Dict, Any, Optional, Protocol, Tuple, List
 from enum import Enum, auto
 
 import numpy as np
@@ -63,21 +63,20 @@ from config import (
     STT_HALLUCINATION_FILTER,
     OPENAI_REALTIME_STT_MODEL, OPENAI_REALTIME_TIMEOUT_S,
     DEFAULT_CHAT_MODE,
-    BARGE_RMS_THRESHOLD, BARGE_HOLD_FRAMES,
     OPENAI_CHAT_MODEL,
-    OLLAMA_HOST, OLLAMA_AUTO_START, OLLAMA_AUTO_PULL, OLLAMA_KEEP_ALIVE, OLLAMA_NUM_CTX, LOCAL_MODEL_NAME, LOCAL_VISION_MODEL,
+    OLLAMA_HOST, OLLAMA_AUTO_START, OLLAMA_AUTO_PULL, OLLAMA_KEEP_ALIVE, OLLAMA_NUM_CTX, LOCAL_MODEL_NAME,
     OLLAMA_WARMUP, OLLAMA_WARMUP_ON_START, OLLAMA_IDLE_UNLOAD_SECONDS,
     BRAIN_FALLBACK_TO_CLOUD, PRINT_ROUTER_DEBUG,
     MEMORY_ENABLED, MEMORY_DB_DIR, MEMORY_BACKEND, MEMORY_SQLITE_PATH,
     DEFAULT_USER_ID,
     MEMORY_READ_ENABLED, MEMORY_WRITE_ENABLED,
     TOOLS_ENABLED, TOOLS_AUDIT_DIR,
-    TOOLS_MIN_VOICE_SCORE,
+    TOOLS_MIN_VOICE_SCORE, NATIVE_TOOLS_ENABLED,
     VOICE_ID_ENABLED, VOICE_DB_DIR, VOICE_MATCH_THRESHOLD, VOICE_MIN_SECONDS,
     VOICE_ENROLL_MIN_SECONDS, VOICE_ENROLL_PHRASES,
     VOICE_VERIFY_MIN_SECONDS, VOICE_VERIFY_MAX_RETRIES,
     VOICE_MATCH_STICKY_SECONDS,
-    BARGE_IN_MIN_VOICE_SCORE, VOICE_EMB_HISTORY, VOICE_EMB_UPDATE_MIN_SCORE,
+    VOICE_EMB_HISTORY, VOICE_EMB_UPDATE_MIN_SCORE,
     VOICE_UNKNOWN_CONFIRM_COUNT, VOICE_EMBED_BACKEND, VOICE_EMBED_MODEL, VOICE_EMBED_DEVICE,
     VOICE_DB_CLEAR_ON_START,
     VOICE_MATCH_THRESHOLD_ECAPA, TOOLS_MIN_VOICE_SCORE_ECAPA,
@@ -89,7 +88,6 @@ from config import (
     VAD_ADAPTIVE_ENABLED, VAD_BG_WINDOW, VAD_BG_MULTIPLIER, VAD_BG_RMS_MAX,
     IDENTITY_MAP_PATH,
     CONVERSATION_NUDGE_SILENCE_SEC,
-    CONVERSATION_NUDGE_COOLDOWN_SEC,
     CONVERSATION_CONTINUE_SILENCE_SEC,
     BACKCHANNEL_CONFIDENCE_THRESHOLD,
     ENABLE_SPEECH_EFFECTS,
@@ -104,10 +102,10 @@ from nlu.parser import normalize_text, nlu_parse
 from contracts import RuntimeState, NLUResult, new_trace_id
 from runtime.text_utils import is_affirmation as _is_affirmation, is_negation as _is_negation
 
-from brains.orchestrator import build_brain_callers
-from brains.bootstrap import build_brain_knobs_from_config
+from brains.orchestrator import build_brain_callers, build_chat_callers
+from brains.bootstrap import build_brain_knobs_from_config, vision_ollama_config
 from runtime.streaming_tts import StreamingSentenceCallback, StreamingTTSConfig
-from audio.playback import start_playback_worker, SENTINEL_DONE
+from audio.playback import start_playback_worker, play_wav, SENTINEL_DONE, SENTINEL_CANCEL
 from brains.local_brain import OllamaConfig
 from voice import VoiceRecognizer, VoiceProfileStore, VoiceProfile
 from voice.thresholds import voice_threshold, calibrated_threshold
@@ -121,6 +119,7 @@ from runtime.voice_identity import (
     should_accept_voice_match,
 )
 from runtime import session_log
+from runtime.background import get_background_scheduler
 from runtime.session import add_turn_to_history as session_add_turn_to_history
 from runtime.conversation_manager import (
     ConversationContext,
@@ -128,7 +127,9 @@ from runtime.conversation_manager import (
     generate_continue_topic_line,
     should_use_backchannel,
     is_rin_question,
+    listen_timeout_for_interjection,
 )
+from runtime.barge_in import monitor_barge_in
 # Centralized Ollama coordinator (replaces scattered activity globals)
 from brains.ollama_coordinator import OllamaCoordinator
 _ollama_coord = OllamaCoordinator()
@@ -177,31 +178,15 @@ def _monitor_barge_in_blocking(
     stop_event: threading.Event,
     on_barge_in,
     state_label: str = "",
-) -> None:
-    barge_run = 0
-    with sd.InputStream(
-        samplerate=SAMPLE_RATE,
-        channels=1,
-        dtype="int16",
-        blocksize=FRAME_SAMPLES,
-        latency="low",
-    ) as stream:
-        while not stop_event.is_set():
-            frames, _overflowed = stream.read(FRAME_SAMPLES)
-            frame = frames[:, 0]
-            rms = _rms_int(frame)
-
-            if rms >= BARGE_RMS_THRESHOLD:
-                barge_run += 1
-            else:
-                barge_run = 0
-
-            if barge_run >= BARGE_HOLD_FRAMES:
-                print(f"\n⚡ BARGE-IN DETECTED{(' (' + state_label + ')') if state_label else ''}")
-                try:
-                    on_barge_in()
-                finally:
-                    return
+    ux: Optional[Dict[str, Any]] = None,
+) -> bool:
+    """Listen for the user talking over Rin. See runtime.barge_in."""
+    return monitor_barge_in(
+        stop_event,
+        on_barge_in,
+        state_label=state_label,
+        ux=ux,
+    )
 
 
 # =========================
@@ -334,8 +319,13 @@ def capture_one_turn(
     *,
     allow_barge_in: bool,
     max_idle_sec: float = 0.0,
+    on_speech_start: Optional[Callable[[], None]] = None,
+    announce_idle: bool = True,
 ) -> Tuple[str, np.ndarray]:
-    """Capture one voice turn. If max_idle_sec > 0 and no speech starts within that time, returns ("", empty)."""
+    """Capture one voice turn. If max_idle_sec > 0 and no speech starts within that time, returns ("", empty).
+
+    ``on_speech_start`` fires once, when the user actually starts talking.
+    """
     ignore_until = time.time() + (POST_WAKE_IGNORE_MS / 1000.0)
     vad = webrtcvad.Vad(VAD_MODE)
 
@@ -417,9 +407,15 @@ def capture_one_turn(
                 total_turn_frames = 0
                 any_audio_sent = False
                 print("\n--- TURN START ---")
+                if on_speech_start is not None:
+                    try:
+                        on_speech_start()
+                    except Exception as e:
+                        print(f"[TURN] on_speech_start failed: {e}")
                 stt.begin_turn()
             elif max_idle_sec > 0 and (time.time() - listen_start_time) > max_idle_sec:
-                print("\n--- IDLE TIMEOUT (no speech) ---")
+                if announce_idle:
+                    print("\n--- IDLE TIMEOUT (no speech) ---")
                 raise sd.CallbackStop()
             return
 
@@ -504,19 +500,35 @@ def capture_one_turn(
 
         process_frame(audio, raw_rms=raw_rms)
 
-    with sd.InputStream(
-        samplerate=SAMPLE_RATE,
-        channels=1,
-        dtype="int16",
-        blocksize=FRAME_SAMPLES,
-        latency="low",
-        callback=callback,
-    ) as stream:
-        while stream.active:
-            time.sleep(0.05)
+    # Audio captured when they talked over her. Feed it before opening the
+    # mic so the interrupting sentence is the turn, not something they have
+    # to repeat. Trailing silence in that buffer ends the turn on its own.
+    ended_early = False
+    preloaded = ux.pop("barge_utterance", None)
+    if preloaded:
+        print("\n[BARGE] picking up where you cut in")
+        for fr in preloaded:
+            try:
+                process_frame(np.asarray(fr, dtype=np.int16))
+            except sd.CallbackStop:
+                ended_early = True
+                break
+
+    if not ended_early:
+        with sd.InputStream(
+            samplerate=SAMPLE_RATE,
+            channels=1,
+            dtype="int16",
+            blocksize=FRAME_SAMPLES,
+            latency="low",
+            callback=callback,
+        ) as stream:
+            while stream.active:
+                time.sleep(0.05)
 
     if not any_audio_sent:
-        print("\nNo speech detected. Try again.")
+        if announce_idle:
+            print("\nNo speech detected. Try again.")
         return "", np.array([], dtype=np.int16)
 
     _set_state(ux, UXState.PROCESSING)
@@ -537,25 +549,28 @@ def capture_one_turn(
     th = threading.Thread(target=stt_runner, daemon=True)
     th.start()
 
+    barged_during_processing = False
+
     def on_barge_in_processing():
+        nonlocal barged_during_processing
+        barged_during_processing = True
         done_waiting.set()
-        raise BargeInRestartSTT()
 
     if allow_barge_in:
-        try:
-            monitor_stop = threading.Event()
-            def stop_monitor_when_done():
-                done_waiting.wait()
-                monitor_stop.set()
-            threading.Thread(target=stop_monitor_when_done, daemon=True).start()
+        monitor_stop = threading.Event()
+        def stop_monitor_when_done():
+            done_waiting.wait()
+            monitor_stop.set()
+        threading.Thread(target=stop_monitor_when_done, daemon=True).start()
 
-            _monitor_barge_in_blocking(
-                stop_event=monitor_stop,
-                on_barge_in=on_barge_in_processing,
-                state_label="processing",
-            )
-        except BargeInRestartSTT:
-            raise
+        _monitor_barge_in_blocking(
+            stop_event=monitor_stop,
+            on_barge_in=on_barge_in_processing,
+            state_label="processing",
+            ux=ux,
+        )
+        if barged_during_processing:
+            raise BargeInRestartSTT()
 
     # Always wait for transcription to finish (barge-in or not)
     done_waiting.wait()
@@ -607,30 +622,40 @@ def capture_one_turn(
 # TTS speak with barge-in
 # =========================
 def speak_with_barge_in(tts: TTS, text: str, ux: Dict[str, Any], *, allow_barge_in: bool) -> None:
-    _set_state(ux, UXState.SPEAKING)
-    stop_evt = threading.Event()
+    """Speak one line, and stop if the user talks over it.
 
-    def speak_call():
+    Playback goes through the shared clip player so barge-in can compare the
+    mic to the actual signal. Azure's direct speaker path had no reference,
+    which is why her own voice used to look like an interruption — or, with
+    the score gate, why interruption never armed at all.
+    """
+    _set_state(ux, UXState.SPEAKING)
+    wav_path = None
+    try:
+        wav_path = tts.synthesize_to_file(text)
+    except Exception as e:
+        print(f"\n[TTS ERROR] {e}")
+    if not wav_path:
         try:
-            try:
-                tts.speak(text, stop_event=stop_evt)
-            except TypeError as e:
-                msg = str(e)
-                if "unexpected keyword argument" in msg and "stop_event" in msg:
-                    if PRINT_ROUTER_DEBUG:
-                        print("[TTS] stop_event unsupported; retrying without it")
-                    tts.speak(text)
-                else:
-                    raise
+            tts.speak(text)
+        except Exception as e:
+            print(f"\n[TTS ERROR] {e}")
+        return
+
+    cancel = threading.Event()
+
+    def _play() -> None:
+        try:
+            play_wav(wav_path, cancel)
         except Exception as e:
             print(f"\n[TTS ERROR] {e}")
 
-    tts_thread = threading.Thread(target=speak_call, daemon=True)
-    tts_thread.start()
+    play_thread = threading.Thread(target=_play, daemon=True)
+    play_thread.start()
 
     def on_barge_in_speaking():
         print("\n⚡ BARGE-IN — stopping TTS")
-        stop_evt.set()
+        cancel.set()
         # Flag the interruption so the next turn's prompt can acknowledge
         # being cut off (main loop pops this into state.was_interrupted).
         ux["interrupted"] = True
@@ -640,20 +665,30 @@ def speak_with_barge_in(tts: TTS, text: str, ux: Dict[str, Any], *, allow_barge_
             except Exception:
                 pass
 
-    if allow_barge_in:
-        monitor_stop = threading.Event()
-        def stop_monitor_when_tts_done():
-            tts_thread.join()
-            monitor_stop.set()
-        threading.Thread(target=stop_monitor_when_tts_done, daemon=True).start()
+    try:
+        if allow_barge_in:
+            monitor_stop = threading.Event()
 
-        _monitor_barge_in_blocking(
-            stop_event=monitor_stop,
-            on_barge_in=on_barge_in_speaking,
-            state_label="speaking",
-        )
-    else:
-        tts_thread.join()
+            def stop_monitor_when_tts_done():
+                play_thread.join()
+                monitor_stop.set()
+
+            threading.Thread(target=stop_monitor_when_tts_done, daemon=True).start()
+            _monitor_barge_in_blocking(
+                stop_event=monitor_stop,
+                on_barge_in=on_barge_in_speaking,
+                state_label="speaking",
+                ux=ux,
+            )
+            play_thread.join(timeout=1.5)
+        else:
+            play_thread.join()
+    finally:
+        if wav_path:
+            try:
+                os.remove(wav_path)
+            except Exception:
+                pass
 
 
 from runtime.backchannel import backchannel_reply as _backchannel_reply
@@ -702,12 +737,10 @@ def main():
     )
 
     def _allow_barge_in_for_user(user_id: str) -> bool:
-        if not is_protected_user(user_id):
-            return False
-        if not VOICE_ID_ENABLED:
-            return True
-        score = state.recognized_voice_score
-        return (score is not None) and (score >= BARGE_IN_MIN_VOICE_SCORE)
+        # Same "we know it's you" check as tools, including the sticky window
+        # after a good match. The old 0.85 score sits above the ECAPA range
+        # this mic actually produces (~0.65–0.73), so barge-in never armed.
+        return _allow_tools_for_user(user_id)
 
     def _voice_threshold(kind: str) -> float:
         return voice_threshold(voice_recognizer, kind)
@@ -759,6 +792,7 @@ def main():
     stt = safe_switch_stt(stt, state.stt_mode)
 
     tts = TTS()
+    threading.Thread(target=tts.ensure_reaction_clips, daemon=True, name="reaction-clips").start()
 
     oww = make_wakeword_model()
     if WAKEWORD_MODEL_PATH:
@@ -824,6 +858,8 @@ def main():
         print(f"[TOOLS] enabled audit_dir={TOOLS_AUDIT_DIR}")
 
     call_local, call_openai, call_local_stream, call_openai_stream, call_local_vision = build_brain_callers(knobs=brain_knobs)
+    chat_callers = build_chat_callers(knobs=brain_knobs) if NATIVE_TOOLS_ENABLED else None
+    print(f"[BRAIN] native tool calling={'on' if chat_callers else 'off'}")
 
     # Audit REF-3: shared warmup factory used by both CLI and Discord.
     from runtime.ollama_warmup import make_ollama_warmup as _make_ollama_warmup
@@ -842,19 +878,11 @@ def main():
             keep_alive=OLLAMA_KEEP_ALIVE or None,
             num_ctx=OLLAMA_NUM_CTX,
         ),
-        extra_unload_configs=[
-            OllamaConfig(
-                host=OLLAMA_HOST,
-                model=LOCAL_VISION_MODEL,
-                auto_start=False,
-                auto_pull=False,
-                keep_alive=OLLAMA_KEEP_ALIVE or None,
-                num_ctx=OLLAMA_NUM_CTX,
-            ),
-        ],
+        extra_unload_configs=[vision_ollama_config()],
         idle_unload_seconds=int(OLLAMA_IDLE_UNLOAD_SECONDS),
         warmup_lock=_ollama_warm_lock,
     )
+    get_background_scheduler().set_coordinator(_ollama_coord)
 
     # Optional: run the ollama warmup ping during startup so the model is
     # resident in memory by the time the user says the wake word. Done in a
@@ -881,7 +909,7 @@ def main():
         return ux.get("state") == UXState.SPEAKING
 
     from runtime.screen_thread import start_screen_awareness_thread as _start_screen
-    _screen_ctx, _ = _start_screen(
+    _screen_ctx, _screen_thread = _start_screen(
         ollama_host=OLLAMA_HOST,
         ollama_coordinator=_ollama_coord,
         stop_event=_screen_stop,
@@ -1056,13 +1084,29 @@ def main():
 
             try:
                 ctx_pre = _conversation_context_by_user.get(state.user_id)
-                idle_timeout = CONVERSATION_NUDGE_SILENCE_SEC if (ctx_pre and ctx_pre.pending_question) else 0.0
-                _ollama_coord.user_turn_start()
+                # Wake the mic when a follow-up could be due, including after
+                # an exchange that wasn't a question. Otherwise the continue
+                # path never runs: capture used to block forever unless she
+                # had just asked something.
+                idle_timeout = 0.0
+                if ctx_pre is not None and not ux.get("barge_utterance"):
+                    idle_timeout = listen_timeout_for_interjection(
+                        ctx_pre,
+                        nudge_silence_sec=CONVERSATION_NUDGE_SILENCE_SEC,
+                        continue_silence_sec=CONVERSATION_CONTINUE_SILENCE_SEC,
+                        jitter_sec=6.0,
+                    )
+                # The turn starts when the user starts talking, not when Rin
+                # starts listening: she listens nonstop while awake, and
+                # marking that as a turn starved screen awareness and the
+                # background memory/summary jobs.
                 text, turn_audio = capture_one_turn(
                     stt,
                     ux,
                     allow_barge_in=_allow_barge_in_for_user(state.user_id),
                     max_idle_sec=idle_timeout,
+                    on_speech_start=_ollama_coord.user_turn_start,
+                    announce_idle=idle_timeout <= 0,
                 )
             except BargeInRestartSTT:
                 _ollama_coord.user_turn_end()
@@ -1089,18 +1133,27 @@ def main():
                     ctx_listen,
                     nudge_silence_sec=CONVERSATION_NUDGE_SILENCE_SEC,
                     continue_silence_sec=CONVERSATION_CONTINUE_SILENCE_SEC,
-                    cooldown_sec=CONVERSATION_NUDGE_COOLDOWN_SEC,
                 )
-                nudge_line = nudge_line.strip()
-                if interj_type == "continue_topic" and not nudge_line:
-                    # decide_interjection has no LLM access, so the
-                    # continue-topic line is generated here.
-                    nudge_line = generate_continue_topic_line(ctx_listen, call_local)
+                if interj_type in ("nudge", "continue_topic"):
+                    # decide_interjection only picks the moment. The line
+                    # itself comes from the model, and gets softer on later
+                    # attempts in the same lull.
+                    nudge_line = generate_continue_topic_line(
+                        ctx_listen,
+                        call_local,
+                        attempt=ctx_listen.silence_followups,
+                    )
+                else:
+                    nudge_line = ""
                 if interj_type in ("nudge", "continue_topic") and nudge_line:
                     print(f"\nRIN (nudge): {nudge_line}")
                     speak_with_barge_in(tts, nudge_line, ux, allow_barge_in=_allow_barge_in_for_user(state.user_id))
                     ctx_listen.set_rin_spoke(nudge_line, is_question=is_rin_question(nudge_line))
-                    ctx_listen.mark_silence_initiated()
+                    ctx_listen.set_rin_finished_speaking()
+                    ctx_listen.note_silence_followup()
+                elif interj_type in ("nudge", "continue_topic"):
+                    # Don't spin the local model every poll if it came back empty.
+                    ctx_listen.note_silence_followup()
                 _set_state(ux, UXState.IDLE)
                 continue
 
@@ -1519,6 +1572,25 @@ def main():
                 _audio_q, _stream_cancel, cleanup=True,
             )
 
+            # Watch the mic for the whole reply, not just the tail after the
+            # model finishes. The old monitor started once synthesis was done,
+            # so talking over the first sentences did nothing.
+            _barge_stop = threading.Event()
+            _barge_thread: Optional[threading.Thread] = None
+            if _allow_barge_in_for_user(state.user_id):
+                def _run_barge_monitor() -> None:
+                    try:
+                        _monitor_barge_in_blocking(
+                            stop_event=_barge_stop,
+                            on_barge_in=lambda: _stream_cancel.set(),
+                            state_label="speaking",
+                            ux=ux,
+                        )
+                    except Exception as e:
+                        print(f"[BARGE] monitor failed: {e}")
+                _barge_thread = threading.Thread(target=_run_barge_monitor, daemon=True)
+                _barge_thread.start()
+
             if nlu.actions:
                 turn_result = process_text_turn(
                     text=text,
@@ -1540,11 +1612,14 @@ def main():
                     nlu_parse_fn=nlu_parse,
                     nlu_result=nlu,
                     on_sentence=_stream_callback,
+                    chat_callers=chat_callers,
                 )
             elif should_use_backchannel(nlu.confidence, threshold=BACKCHANNEL_CONFIDENCE_THRESHOLD):
                 _use_streaming = False
                 reply_bc = _backchannel_reply(text, call_local, call_openai, tone=ctx.current_tone)
-                session_add_turn_to_history(state.user_id, text, reply_bc)
+                session_add_turn_to_history(
+                    state.user_id, text, reply_bc, persist=state.memory_write_enabled,
+                )
                 turn_result = TurnResult(reply=reply_bc)
                 if PRINT_ROUTER_DEBUG:
                     print("[CONV] backchannel reply (low intent confidence)")
@@ -1569,6 +1644,7 @@ def main():
                     nlu_parse_fn=nlu_parse,
                     nlu_result=nlu,
                     on_sentence=_stream_callback,
+                    chat_callers=chat_callers,
                 )
 
             _touch_ollama_activity()
@@ -1578,39 +1654,37 @@ def main():
 
             reply = turn_result.reply
 
-            if _use_streaming and _stream_callback.sentence_count > 0:
-                # Wait for the synthesis worker to finish converting all
-                # queued sentences to WAV, then signal playback to drain.
-                _stream_callback.finish()
+            def _end_barge_watch() -> None:
+                _barge_stop.set()
+                if _barge_thread is not None:
+                    # Phase 2 keeps the mic until they finish the interruption,
+                    # so this can outlast playback.
+                    _barge_thread.join(timeout=16.0)
+
+            # Join the synth thread either way so it can't outlive the turn.
+            _stream_callback.finish()
+            interrupted = _stream_cancel.is_set() or bool(ux.get("barge_utterance"))
+            if interrupted:
+                _audio_q.put(SENTINEL_CANCEL)
+                _playback_thread.join(timeout=1.5)
+                _end_barge_watch()
+                print("\n[BARGE] interrupted — listening to you")
+            elif _use_streaming and _stream_callback.sentence_count > 0:
                 _audio_q.put(SENTINEL_DONE)
                 _set_state(ux, UXState.SPEAKING)
                 if PRINT_ROUTER_DEBUG:
                     print(f"[STREAM] streamed {_stream_callback.sentence_count} sentence(s)")
-
-                if _allow_barge_in_for_user(state.user_id):
-                    _monitor_stop = threading.Event()
-
-                    def _stop_when_playback_done():
-                        _playback_thread.join()
-                        _monitor_stop.set()
-
-                    threading.Thread(target=_stop_when_playback_done, daemon=True).start()
-                    _monitor_barge_in_blocking(
-                        stop_event=_monitor_stop,
-                        on_barge_in=lambda: _stream_cancel.set(),
-                        state_label="speaking",
-                    )
-                else:
-                    _playback_thread.join()
-            else:
-                # No sentences were streamed (backchannel, early return, error)
-                # — shut down the idle playback worker and use the old path.
-                _stream_callback.finish()
-                _audio_q.put(SENTINEL_DONE)
                 _playback_thread.join()
-                if PRINT_ROUTER_DEBUG:
-                    print("[STREAM] fallback to speak_with_barge_in")
-                speak_with_barge_in(tts, reply, ux, allow_barge_in=_allow_barge_in_for_user(state.user_id))
+                _end_barge_watch()
+            else:
+                # No sentences were streamed (backchannel, early return, error).
+                _audio_q.put(SENTINEL_DONE)
+                _playback_thread.join(timeout=1.5)
+                _end_barge_watch()
+                if not ux.get("barge_utterance"):
+                    if PRINT_ROUTER_DEBUG:
+                        print("[STREAM] fallback to speak_with_barge_in")
+                    speak_with_barge_in(tts, reply, ux, allow_barge_in=_allow_barge_in_for_user(state.user_id))
 
             # Now that audio playback is complete, release the coordinator
             _ollama_coord.user_turn_end()
@@ -1664,11 +1738,23 @@ def main():
                 break
 
     finally:
+        # Order matters: stop everything that can send Ollama requests, let
+        # the queued memory/summary work finish on the chat model, and only
+        # then unload. Unloading first let a late screen check reload the
+        # vision model after exit.
+        for _ev in (_screen_stop, _agenda_stop, _spontaneous_stop):
+            _ev.set()
+        if _screen_thread is not None:
+            _screen_thread.join(timeout=3.0)
         try:
             if stt is not None:
                 stt.close()
         except Exception:
             pass
+        try:
+            get_background_scheduler().flush(timeout=15.0)
+        except Exception as e:
+            print(f"[BACKGROUND] flush on exit failed: {e}")
         try:
             session_log.flush_session_log()
         except Exception:
@@ -1678,6 +1764,7 @@ def main():
             stop_daily_sweep_thread(timeout=1.0)
         except Exception:
             pass
+        _ollama_coord.unload_all()
 
 
 if __name__ == "__main__":

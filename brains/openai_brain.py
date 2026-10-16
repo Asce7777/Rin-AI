@@ -1,10 +1,13 @@
 # brains/openai_brain.py
 from __future__ import annotations
 
+import json
 import os
-import re
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, List, Optional
+
+from brains.chat import ChatResult, ToolCallRequest
+from brains.stream_split import streaming_sentences
 
 try:
     from openai import OpenAI
@@ -37,7 +40,10 @@ def chat(cfg: OpenAIChatConfig, text: str, system_prompt: str) -> str:
         ],
         store=cfg.store,
     )
+    return _output_text(resp) or str(resp)
 
+
+def _output_text(resp: Any) -> str:
     # Compatible extraction (works even if SDK shape changes slightly)
     out = []
     for item in getattr(resp, "output", []) or []:
@@ -49,12 +55,47 @@ def chat(cfg: OpenAIChatConfig, text: str, system_prompt: str) -> str:
     # Some SDK versions expose output_text directly
     if not final:
         final = (getattr(resp, "output_text", None) or "").strip()
+    return final
 
-    return final or str(resp)
 
+def ask(
+    model: str,
+    system_prompt: str,
+    text: str,
+    *,
+    reasoning_effort: str = "",
+    timeout_s: float = 60.0,
+) -> str:
+    """One-shot Responses API call for the expert.
 
-# Sentence boundary pattern for streaming (matches local_brain's …/ellipsis support)
-_SENTENCE_END_RE = re.compile(r"[.!?…]\s")
+    Retries without ``reasoning`` when the model doesn't accept an effort level.
+    """
+    if OpenAI is None:
+        raise RuntimeError("openai package not installed. Run: pip install openai")
+    if not os.environ.get("OPENAI_API_KEY"):
+        raise RuntimeError("OPENAI_API_KEY is not set. Cannot call OpenAI.")
+    # No SDK retries: the caller falls back to the local expert right away,
+    # and retrying a quota error just adds seconds of dead air.
+    client = OpenAI().with_options(timeout=float(timeout_s), max_retries=0)
+    kwargs: Dict[str, Any] = {
+        "model": model,
+        "input": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": text},
+        ],
+        "store": False,
+    }
+    if reasoning_effort:
+        kwargs["reasoning"] = {"effort": reasoning_effort}
+    try:
+        resp = client.responses.create(**kwargs)
+    except Exception as e:
+        if "reasoning" in kwargs and getattr(e, "status_code", None) == 400 and "reasoning" in str(e).lower():
+            kwargs.pop("reasoning")
+            resp = client.responses.create(**kwargs)
+        else:
+            raise
+    return _output_text(resp)
 
 
 def chat_stream(
@@ -101,8 +142,7 @@ def chat_stream(
     stream = request_client.responses.create(**create_kwargs)
 
     full_text = ""
-    sentence_buf = ""
-    _emitted_count = 0
+    splitter = streaming_sentences(on_sentence, first_sentence_min_chars) if on_sentence else None
 
     for event in stream:
         # Extract delta text from the streaming event
@@ -122,32 +162,98 @@ def chat_stream(
             continue
 
         full_text += delta
-        sentence_buf += delta
+        if splitter is not None:
+            splitter.feed(delta)
 
-        # Fire callback at sentence boundaries
-        if on_sentence:
-            while True:
-                m = _SENTENCE_END_RE.search(sentence_buf)
-                if not m:
-                    break
-                end = m.end()
-                sentence = sentence_buf[:end].strip()
-                # Defer the first emission if it's below the configured
-                # minimum character threshold (e.g. single-word "Yes.").
-                if (
-                    _emitted_count == 0
-                    and first_sentence_min_chars > 0
-                    and sentence
-                    and len(sentence) < first_sentence_min_chars
-                ):
-                    break
-                sentence_buf = sentence_buf[end:]
-                if sentence:
-                    _emitted_count += 1
-                    on_sentence(sentence)
-
-    # Flush remaining buffer
-    if on_sentence and sentence_buf.strip():
-        on_sentence(sentence_buf.strip())
+    if splitter is not None:
+        splitter.flush()
 
     return full_text.strip()
+
+
+def _to_openai_messages(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    out: List[Dict[str, Any]] = []
+    for m in messages:
+        role = m.get("role")
+        if role == "assistant" and m.get("tool_calls"):
+            out.append({
+                "role": "assistant",
+                "content": m.get("content") or None,
+                "tool_calls": [
+                    {
+                        "id": c.id,
+                        "type": "function",
+                        "function": {"name": c.name, "arguments": json.dumps(c.arguments)},
+                    }
+                    for c in m["tool_calls"]
+                ],
+            })
+        elif role == "tool":
+            out.append({"role": "tool", "tool_call_id": m.get("tool_call_id", ""), "content": m.get("content", "")})
+        else:
+            out.append({"role": role, "content": m.get("content", "")})
+    return out
+
+
+def chat_messages(
+    cfg: OpenAIChatConfig,
+    messages: List[Dict[str, Any]],
+    *,
+    tools: Optional[List[Dict[str, Any]]] = None,
+    on_sentence: Optional[Callable[[str], None]] = None,
+    first_sentence_min_chars: int = 0,
+    timeout_s: float = 60.0,
+) -> ChatResult:
+    """Multi-turn chat with optional native tool calling (Chat Completions API)."""
+    if OpenAI is None:
+        raise RuntimeError("openai package not installed. Run: pip install openai")
+    if not os.environ.get("OPENAI_API_KEY"):
+        raise RuntimeError("OPENAI_API_KEY is not set. Cannot call OpenAI chat.")
+
+    client = OpenAI().with_options(timeout=float(timeout_s))
+    kwargs: Dict[str, Any] = {
+        "model": cfg.model,
+        "messages": _to_openai_messages(messages),
+        "stream": True,
+    }
+    if tools:
+        kwargs["tools"] = tools
+    if cfg.store:
+        kwargs["store"] = True
+    stream = client.chat.completions.create(**kwargs)
+
+    content = ""
+    partial: Dict[int, Dict[str, str]] = {}
+    splitter = streaming_sentences(on_sentence, first_sentence_min_chars) if on_sentence else None
+    for chunk in stream:
+        if not chunk.choices:
+            continue
+        delta = chunk.choices[0].delta
+        token = getattr(delta, "content", None) or ""
+        if token:
+            content += token
+            if splitter is not None:
+                splitter.feed(token)
+        for tc in getattr(delta, "tool_calls", None) or []:
+            slot = partial.setdefault(tc.index, {"id": "", "name": "", "arguments": ""})
+            if tc.id:
+                slot["id"] = tc.id
+            if tc.function is not None:
+                slot["name"] += tc.function.name or ""
+                slot["arguments"] += tc.function.arguments or ""
+    if splitter is not None:
+        splitter.flush()
+
+    calls: List[ToolCallRequest] = []
+    for idx in sorted(partial):
+        slot = partial[idx]
+        try:
+            args = json.loads(slot["arguments"] or "{}")
+        except json.JSONDecodeError:
+            args = {}
+        calls.append(ToolCallRequest(
+            id=slot["id"] or f"call_{idx + 1}",
+            name=slot["name"],
+            arguments=args if isinstance(args, dict) else {},
+        ))
+    return ChatResult(content=content.strip(), tool_calls=calls)

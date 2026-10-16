@@ -12,26 +12,35 @@ from typing import Dict, List, Optional
 
 from runtime.conversation_manager import EmotionalTone
 
-REACTION_DIR = Path("audio") / "reaction_clips"
+REACTION_DIR = Path(__file__).resolve().parent / "reaction_clips"
 
+
+def is_reaction_clip(path: str) -> bool:
+    """Cached clips are reused; playback workers must not delete them like TTS temp files."""
+    try:
+        return Path(path).resolve().parent == REACTION_DIR
+    except Exception:
+        return False
+
+# The tone is detected from the *user's* message and the clip plays before
+# Rin has said anything, so only interjections that fit any reply belong
+# here. Surprise/confusion ("wait what?", "huh", "no way!") sounded like Rin
+# misheard an ordinary question, and frustrated ones ("ugh", "oh come on")
+# came out as annoyance at the user after "never mind" / "forget it".
 REACTIONS: Dict[EmotionalTone, List[str]] = {
-    EmotionalTone.EXCITED:    ["ooh!", "oh wow!", "no way!"],
-    EmotionalTone.PLAYFUL:    ["heh", "pfft", "bruh"],
-    EmotionalTone.SAD:        ["aww", "oh no..."],
-    EmotionalTone.CURIOUS:    ["hmm", "huh", "wait what?"],
-    EmotionalTone.FRUSTRATED: ["ugh", "yikes", "oh come on"],
+    EmotionalTone.EXCITED: ["ooh!", "oh wow!"],
+    EmotionalTone.PLAYFUL: ["heh", "pfft", "bruh"],
+    EmotionalTone.SAD:     ["aww", "oh no..."],
+    EmotionalTone.CURIOUS: ["hmm"],
 }
 
-# Probability of playing a reaction (0.0 to 1.0)
-REACTION_PROBABILITY = 0.30
-
-# Only play reactions for these tones (skip NEUTRAL/SERIOUS)
-REACTION_TONES = {
-    EmotionalTone.EXCITED,
-    EmotionalTone.PLAYFUL,
-    EmotionalTone.SAD,
-    EmotionalTone.CURIOUS,
-    EmotionalTone.FRUSTRATED,
+# Chance of playing a reaction per tone; tones not listed never get one.
+# CURIOUS matches any question mark, so it stays rare.
+REACTION_CHANCE: Dict[EmotionalTone, float] = {
+    EmotionalTone.EXCITED: 0.30,
+    EmotionalTone.PLAYFUL: 0.30,
+    EmotionalTone.SAD:     0.30,
+    EmotionalTone.CURIOUS: 0.12,
 }
 
 
@@ -73,9 +82,7 @@ def generate_all_reactions(speech_config, voice_name: str) -> int:
 
 def get_reaction_sound(tone: EmotionalTone) -> Optional[str]:
     """Return path to a cached reaction WAV, or None if unavailable or skipped."""
-    if tone not in REACTION_TONES:
-        return None
-    if random.random() > REACTION_PROBABILITY:
+    if random.random() >= REACTION_CHANCE.get(tone, 0.0):
         return None
     phrases = REACTIONS.get(tone, [])
     if not phrases:

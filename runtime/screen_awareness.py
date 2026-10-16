@@ -197,8 +197,9 @@ def _analyze_screenshot(
     prompt: str = _PERIODIC_PROMPT,
     vision_model: str = "",
     vision_backend: str = "local",
-    ollama_host: str = "http://localhost:11434",
+    ollama_host: str = "http://127.0.0.1:11434",
     cancel_event: Optional[threading.Event] = None,
+    stop_event: Optional[threading.Event] = None,
 ) -> str:
     """Send a screenshot to a vision model for analysis.
 
@@ -208,7 +209,7 @@ def _analyze_screenshot(
     if vision_backend == "local":
         return _analyze_local(
             image_path, prompt=prompt, model=vision_model, host=ollama_host,
-            cancel_event=cancel_event,
+            cancel_event=cancel_event, stop_event=stop_event,
         )
     return _analyze_openai(image_path, prompt=prompt, model=vision_model)
 
@@ -220,19 +221,25 @@ def _analyze_local(
     model: str,
     host: str,
     cancel_event: Optional[threading.Event] = None,
+    stop_event: Optional[threading.Event] = None,
 ) -> str:
     """Analyze a screenshot using the local Ollama multimodal model.
 
-    Supports cancellation: if *cancel_event* is set while the request is
-    in-flight, we return early with an empty string.  This prevents a slow
-    vision call from blocking user-facing chat requests.
+    Supports cancellation: if *cancel_event* (user started talking) or
+    *stop_event* (shutdown) is set while the request is in-flight, we return
+    early with an empty string so the loop never outlives the process's
+    final model unload.
     """
+    def _cancelled() -> bool:
+        return bool((cancel_event and cancel_event.is_set()) or (stop_event and stop_event.is_set()))
+
     try:
-        from brains.local_brain import OllamaConfig, vision_chat, ensure_server_running
-        cfg = OllamaConfig(host=host, model=model, auto_start=True)
+        from brains.bootstrap import vision_ollama_config
+        from brains.local_brain import vision_chat, ensure_server_running
+        cfg = vision_ollama_config(host=host, model=model)
         ensure_server_running(cfg)
 
-        if cancel_event and cancel_event.is_set():
+        if _cancelled():
             return ""
 
         result_box: Dict[str, str] = {}
@@ -248,8 +255,9 @@ def _analyze_local(
         t.start()
 
         while t.is_alive():
-            if cancel_event and cancel_event.is_set():
-                print("[SCREEN] vision call cancelled (user interaction)")
+            if _cancelled():
+                reason = "shutdown" if stop_event and stop_event.is_set() else "user interaction"
+                print(f"[SCREEN] vision call cancelled ({reason})")
                 return ""
             t.join(timeout=0.5)
 
@@ -266,9 +274,9 @@ def _analyze_openai(image_path: str, *, prompt: str, model: str) -> str:
     if OpenAI is None or not os.environ.get("OPENAI_API_KEY"):
         return ""
     try:
-        import base64
-        with open(image_path, "rb") as f:
-            b64 = base64.b64encode(f.read()).decode("utf-8")
+        from brains.local_brain import encode_image_b64
+        from config import VISION_MAX_IMAGE_SIDE
+        b64 = encode_image_b64(image_path, VISION_MAX_IMAGE_SIDE)
         client = OpenAI()
         resp = client.responses.create(
             model=model or "gpt-4o-mini",
@@ -325,7 +333,7 @@ def screen_awareness_loop(
     change_threshold: int = 12,
     vision_model: str = "",
     vision_backend: str = "local",
-    ollama_host: str = "http://localhost:11434",
+    ollama_host: str = "http://127.0.0.1:11434",
     screenshot_dir: str = "screenshots",
     is_speaking_fn: Optional[Callable[[], bool]] = None,
     is_awake_fn: Optional[Callable[[], bool]] = None,
@@ -450,8 +458,10 @@ def screen_awareness_loop(
         analysis = _analyze_screenshot(
             path, prompt=prompt, vision_model=_model,
             vision_backend=_backend, ollama_host=ollama_host,
-            cancel_event=_vision_cancel,
+            cancel_event=_vision_cancel, stop_event=stop_event,
         )
+        if stop_event.is_set():
+            break
         if ollama_coordinator is not None and _backend == "local":
             ollama_coordinator.touch()
         if analysis:

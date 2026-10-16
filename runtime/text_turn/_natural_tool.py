@@ -24,6 +24,7 @@ from config import TOOLS_CONFIRM_OPEN_URL, TOOLS_LLM_FALLBACK
 from contracts import RuntimeState
 from runtime.file_resolve import resolve_read_path as _resolve_read_path
 from runtime.summarizers import (
+    summarize_vision_for_reply as _summarize_vision_for_reply,
     summarize_web_results_with_brain as _summarize_web_results_with_brain,
 )
 from runtime.tool_dispatch import (
@@ -51,8 +52,11 @@ SummarizeFileFn = Callable[[str, str], str]
 # the rest instead of executing half a command.
 _TRUNCATED_TAIL_RE = re.compile(r"\b(and|or|then|with|for|to)[\s.,!?]*$", re.IGNORECASE)
 
+# In voice turns, files longer than this are summarized instead of read aloud.
+SPOKEN_FILE_MAX_CHARS = 400
 
-def _friendly_tool_error(name: str, error: Optional[str]) -> str:
+
+def friendly_tool_error(name: str, error: Optional[str]) -> str:
     """Turn executor error codes into something Rin can actually say.
 
     "Tool failed: url_invalid_scheme" spoken aloud is very un-Rin (CLI
@@ -66,6 +70,12 @@ def _friendly_tool_error(name: str, error: Optional[str]) -> str:
         "cooldown_active": "I just ran that one — give it a moment before we go again.",
         "args_too_large": "That request was a bit too big to pass along — can you trim it down?",
         "unknown_tool": "I don't actually have a tool for that, sadly.",
+        "path_not_allowed": "That file's off-limits for me — I can only change files in my rin_workspace folder.",
+        "delete_not_allowed": "Deleting files is switched off for me right now.",
+        "not_found": "I couldn't find that file.",
+        "is_directory": "That's a folder, not a file.",
+        "restricted": "That one's limited to verified users, so I can't do it for you right now.",
+        "expert_unavailable": "I couldn't reach my expert just now, so I'll answer as best I can myself.",
     }
     if err in mapping:
         return mapping[err]
@@ -90,10 +100,12 @@ def try_natural_tool(
     call_openai: CallFn,
     add_turn_to_history: AddTurnFn,
     summarize_file_contents: SummarizeFileFn,
+    spoken: bool = False,
 ) -> Optional[TurnResult]:
     """Try to handle this turn as a natural-language tool request.
 
     Returns a :class:`TurnResult` if handled, ``None`` to fall through.
+    ``spoken`` marks a voice turn, where long file contents get summarized.
     """
     # Source-request fast path: "what was the source for that?" — answers
     # from the cached ``last_web_search_results`` without touching tools.
@@ -266,7 +278,9 @@ def try_natural_tool(
                 content = data.get("content", "") if isinstance(data, dict) else ""
                 path = data.get("path", "") if isinstance(data, dict) else ""
                 over_limit = bool(data.get("over_limit")) if isinstance(data, dict) else False
-                if call.name == "read_file_full" or not over_limit:
+                if call.name == "read_file" and spoken and len(content) > SPOKEN_FILE_MAX_CHARS:
+                    reply = f"Here's the gist of {path}: {summarize_file_contents(path, content)}"
+                elif call.name == "read_file_full" or not over_limit:
                     reply = (
                         f"Here is {path}:\n{content}"
                         if content else
@@ -304,10 +318,11 @@ def try_natural_tool(
                     call_openai=call_openai,
                 )
             elif res.success and call.name in {"analyze_screenshot", "analyze_image"}:
-                reply = (
-                    res.summary
-                    or (res.data or {}).get("analysis", "")
-                    or "Analysis complete."
+                reply = _summarize_vision_for_reply(
+                    question=text_for_brain,
+                    analysis=(res.data or {}).get("analysis", "") or res.summary,
+                    call_local=call_local,
+                    call_openai=call_openai,
                 )
             elif res.success and call.name == "generate_image":
                 data = res.data or {}
@@ -316,7 +331,7 @@ def try_natural_tool(
             elif res.success:
                 reply = "Done."
             else:
-                reply = _friendly_tool_error(call.name, res.error)
+                reply = friendly_tool_error(call.name, res.error)
 
     add_turn_to_history(text, reply)
     print("\n[TOOLS] natural_tool_request")

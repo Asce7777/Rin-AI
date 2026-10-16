@@ -124,8 +124,8 @@ def register_system_tools(registry: ToolRegistry) -> None:
             args_schema={
                 "type": "object",
                 "properties": {
-                    "action": {"type": "string"},
-                    "steps": {"type": "integer"},
+                    "action": {"type": "string", "enum": ["up", "down", "mute"]},
+                    "steps": {"type": "integer", "description": "Each step is about 2%. Default 5."},
                 },
                 "required": ["action"],
             },
@@ -141,7 +141,9 @@ def register_system_tools(registry: ToolRegistry) -> None:
             description="Send a media key: play_pause, next, previous, or stop.",
             args_schema={
                 "type": "object",
-                "properties": {"action": {"type": "string"}},
+                "properties": {
+                    "action": {"type": "string", "enum": ["play_pause", "next", "previous", "stop"]},
+                },
                 "required": ["action"],
             },
             requires_confirmation=False,

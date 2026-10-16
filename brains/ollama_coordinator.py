@@ -76,6 +76,9 @@ class OllamaCoordinator:
         # Used by screen awareness to abort an in-flight vision call.
         self._turn_start_hooks: List[Callable[[], None]] = []
 
+        # Every model this process may have loaded (chat + vision); see unload_all().
+        self._unload_cfgs: "list[OllamaConfig]" = []
+
     # ------------------------------------------------------------------
     # Activity tracking (replaces _touch_ollama_activity / _ollama_unloaded)
     # ------------------------------------------------------------------
@@ -139,6 +142,11 @@ class OllamaCoordinator:
     @property
     def user_interacting(self) -> bool:
         return self._user_interacting
+
+    @property
+    def last_turn_end(self) -> float:
+        """Epoch time the last user turn finished (0.0 before the first one)."""
+        return self._last_turn_end
 
     # ------------------------------------------------------------------
     # Chat session bracketing
@@ -212,8 +220,8 @@ class OllamaCoordinator:
             unload monitor and the atexit hook.
         extra_unload_configs:
             Additional configs (e.g. the vision model) whose models should
-            also be unloaded at process exit. Only consulted for atexit; the
-            idle monitor only targets *cfg*.
+            also be unloaded at process exit. Only consulted by
+            ``unload_all``; the idle monitor only targets *cfg*.
         idle_unload_seconds:
             If > 0, a background thread will `ollama stop <model>` after the
             chat model has been idle for this many seconds. 0 disables it.
@@ -221,28 +229,18 @@ class OllamaCoordinator:
             Optional lock held by the entry-point's warmup path. Passed so
             we can avoid unloading right as a warmup is starting.
         register_atexit:
-            If True (default), install an atexit hook that unloads all
-            configured models. Pass False when the entry point manages
-            atexit itself.
+            If True (default), install an atexit hook that runs
+            ``unload_all``. Entry points should still call ``unload_all``
+            themselves after stopping their background threads; atexit
+            hooks run in reverse registration order, so this one can fire
+            before the hook that stops screen awareness.
         """
         from brains.local_brain import unload_model  # local import avoids cycle
 
-        unload_cfgs = [cfg] + list(extra_unload_configs or [])
+        self._unload_cfgs = [cfg] + list(extra_unload_configs or [])
 
         if register_atexit:
-            def _unload_on_exit() -> None:
-                if not self.model_loaded:
-                    return
-                try:
-                    for c in unload_cfgs:
-                        try:
-                            unload_model(c)
-                        except Exception:
-                            pass
-                finally:
-                    self.mark_unloaded()
-
-            atexit.register(_unload_on_exit)
+            atexit.register(self.unload_all)
 
         if idle_unload_seconds and idle_unload_seconds > 0:
             def _idle_monitor() -> None:
@@ -261,6 +259,25 @@ class OllamaCoordinator:
 
             t = threading.Thread(target=_idle_monitor, daemon=True, name="ollama-idle-monitor")
             t.start()
+
+    def unload_all(self) -> None:
+        """Unload every registered model (chat + vision) from Ollama.
+
+        Not gated on ``model_loaded``: that flag tracks the chat model, and
+        the vision model can still be resident after the chat model was
+        idle-unloaded. Models already unloaded since their last use are
+        skipped, so calling this again (e.g. from atexit) is cheap.
+        """
+        from brains.local_brain import unload_model  # local import avoids cycle
+
+        try:
+            for c in self._unload_cfgs:
+                try:
+                    unload_model(c)
+                except Exception:
+                    pass
+        finally:
+            self.mark_unloaded()
 
     def should_screen_defer(self) -> bool:
         """Screen awareness calls this before every vision analysis.

@@ -138,17 +138,27 @@ OPENAI_REALTIME_INPUT_RATE = 24000  # your Realtime session uses 24k PCM16
 BARGE_RMS_THRESHOLD = int(_env("RIN_BARGE_RMS", default="160"))
 BARGE_HOLD_SEC = float(_env("RIN_BARGE_HOLD_SEC", default="0.35"))
 BARGE_HOLD_FRAMES = max(1, int(round(BARGE_HOLD_SEC / (FRAME_MS / 1000.0))))
+# Mic must sit this far above speaker bleed (estimated from the playback
+# signal) before it counts as the user talking over her.
+BARGE_SPIKE_RATIO = float(_env("RIN_BARGE_SPIKE_RATIO", default="1.75"))
+# How long to listen to her own voice before arming, so the first syllable
+# of playback is not treated as an interruption.
+BARGE_CALIBRATE_SEC = float(_env("RIN_BARGE_CALIBRATE_SEC", default="0.48"))
+# After playback goes quiet, ignore the speaker tail for this long.
+BARGE_HANGOVER_SEC = float(_env("RIN_BARGE_HANGOVER_SEC", default="0.42"))
 
 # =========================
 # Conversation manager (Neuro-style)
 # =========================
-CONVERSATION_NUDGE_SILENCE_SEC = float(_env("RIN_CONV_NUDGE_SILENCE_SEC", default="3.0"))
+# She asked something specific and the user went quiet. Long enough to think,
+# short enough that a real pause doesn't feel ignored.
+CONVERSATION_NUDGE_SILENCE_SEC = float(_env("RIN_CONV_NUDGE_SILENCE_SEC", default="14.0"))
+# Kept for older env files. Follow-ups are spaced per attempt now
+# (see runtime/conversation_manager.py); this is no longer a one-shot lockout.
 CONVERSATION_NUDGE_COOLDOWN_SEC = float(_env("RIN_CONV_NUDGE_COOLDOWN_SEC", default="45.0"))
-# Seconds of mutual silence (both Rin and user idle) after a completed exchange
-# before Rin offers to continue the topic. Passed into decide_interjection() as
-# continue_silence_sec. Default matches the module-level constant in
-# runtime/conversation_manager.py.
-CONVERSATION_CONTINUE_SILENCE_SEC = float(_env("RIN_CONV_CONTINUE_SILENCE_SEC", default="10.0"))
+# Mutual silence after a finished exchange before she picks the thread back up.
+# She may do this more than once; later attempts wait longer on their own.
+CONVERSATION_CONTINUE_SILENCE_SEC = float(_env("RIN_CONV_CONTINUE_SILENCE_SEC", default="22.0"))
 BACKCHANNEL_CONFIDENCE_THRESHOLD = float(_env("RIN_BACKCHANNEL_CONFIDENCE_THRESHOLD", default="0.5"))
 
 
@@ -182,7 +192,10 @@ OPENAI_STORE = _env("RIN_OPENAI_STORE", default="0").strip().lower() in {"1", "t
 # =========================
 # Ollama (local brain)
 # =========================
-OLLAMA_HOST = _env("RIN_OLLAMA_HOST", "RIN_OLLAMA_URL", default="http://localhost:11434").strip()
+OLLAMA_HOST = _env("RIN_OLLAMA_HOST", "RIN_OLLAMA_URL", default="http://127.0.0.1:11434").strip()
+# Windows resolves "localhost" to IPv6 (::1) first while Ollama only listens on
+# IPv4, so every request through "localhost" stalls ~2s before falling back.
+OLLAMA_HOST = OLLAMA_HOST.replace("://localhost", "://127.0.0.1")
 OLLAMA_AUTO_START = _env("RIN_OLLAMA_AUTO_START", default="1").strip().lower() in {"1", "true", "yes"}
 OLLAMA_AUTO_PULL = _env("RIN_OLLAMA_AUTO_PULL", default="0").strip().lower() in {"1", "true", "yes"}
 OLLAMA_WARMUP = _env("RIN_OLLAMA_WARMUP", default="1").strip().lower() in {"1", "true", "yes"}
@@ -197,8 +210,14 @@ OLLAMA_IDLE_UNLOAD_SECONDS = int(_env("RIN_OLLAMA_IDLE_UNLOAD_SECONDS", default=
 # because the model gets evicted mid-conversation, so we default to 30m.
 OLLAMA_KEEP_ALIVE = _env("RIN_OLLAMA_KEEP_ALIVE", default="30m").strip()
 OLLAMA_NUM_CTX = int(_env("RIN_OLLAMA_NUM_CTX", default="0"))  # 0 = use model default
-OLLAMA_TEMPERATURE = float(_env("RIN_OLLAMA_TEMPERATURE", default="0.85"))
+OLLAMA_TEMPERATURE = float(_env("RIN_OLLAMA_TEMPERATURE", default="0.7"))
 OLLAMA_REPEAT_PENALTY = float(_env("RIN_OLLAMA_REPEAT_PENALTY", default="1.15"))
+# Defaults follow Qwen3's recommended sampling for non-thinking mode.
+OLLAMA_TOP_P = float(_env("RIN_OLLAMA_TOP_P", default="0.8"))
+OLLAMA_TOP_K = int(_env("RIN_OLLAMA_TOP_K", default="20"))
+# Qwen3 models think by default; the reasoning is discarded but still delays
+# the first spoken word by seconds, so keep it off for conversation.
+OLLAMA_THINK = _env("RIN_OLLAMA_THINK", default="0").strip().lower() in {"1", "true", "yes"}
 
 # IMPORTANT: should match `ollama list`
 LOCAL_MODEL_NAME = _env("RIN_LOCAL_LLM", "RIN_LOCAL_LLM_MODEL", default="qwen3:14b").strip()
@@ -252,6 +271,16 @@ MEMORY_TRIGGERS_ENABLED = _env("RIN_MEMORY_TRIGGERS_ENABLED", default="0").strip
 # How many memories to inject into runtime context
 MEMORY_MAX_CONTEXT_ITEMS = int(_env("RIN_MEMORY_MAX_CONTEXT_ITEMS", default="10"))
 
+# Provisional memories (facts Rin inferred rather than was told) are kept out
+# of prompts until confirmed. They now auto-confirm after this many days unless
+# rejected, instead of silently expiring. 0 keeps them provisional.
+MEMORY_PROVISIONAL_PROMOTE_DAYS = float(_env("RIN_MEMORY_PROVISIONAL_PROMOTE_DAYS", default="3"))
+
+# Recent conversation is saved to the memory DB so a restart doesn't wipe it;
+# turns newer than SESSION_RESUME_HOURS are restored when a user is next seen.
+SESSION_PERSIST = _env("RIN_SESSION_PERSIST", default="1").strip().lower() in {"1", "true", "yes"}
+SESSION_RESUME_HOURS = float(_env("RIN_SESSION_RESUME_HOURS", default="12"))
+
 # Whether to store assistant "commitments" (usually risky; default off)
 MEMORY_STORE_ASSISTANT_COMMITMENTS = _env("RIN_MEMORY_STORE_ASSISTANT_COMMITMENTS", default="0").strip().lower() in {"1", "true", "yes"}
 
@@ -272,10 +301,34 @@ DEFAULT_USER_ID = _env("RIN_USER_ID", default="default").strip() or "default"
 TOOLS_ENABLED = _env("RIN_TOOLS_ENABLED", default="0").strip().lower() in {"1", "true", "yes"}
 TOOLS_AUDIT_DIR = _env("RIN_TOOLS_AUDIT_DIR", default="logs").strip() or "logs"
 TOOLS_ALLOW_DELETE = _env("RIN_TOOLS_ALLOW_DELETE", default="0").strip().lower() in {"1", "true", "yes"}
+# File tools may only write/delete inside this folder (relative to the project root).
+TOOLS_WORKSPACE_DIR = _env("RIN_TOOLS_WORKSPACE_DIR", default="rin_workspace").strip() or "rin_workspace"
 TOOLS_RATE_LIMIT_PER_MIN = int(_env("RIN_TOOLS_RATE_LIMIT_PER_MIN", default="0"))
 TOOLS_MIN_VOICE_SCORE = float(_env("RIN_TOOLS_MIN_VOICE_SCORE", default="0.80"))
 TOOLS_CONFIRM_OPEN_URL = _env("RIN_TOOLS_CONFIRM_OPEN_URL", default="1").strip().lower() in {"1", "true", "yes"}
 TOOLS_LLM_FALLBACK = _env("RIN_TOOLS_LLM_FALLBACK", default="1").strip().lower() in {"1", "true", "yes"}
+# Multi-turn chat with native tool calling (runtime/text_turn/_agent.py).
+# Set to 0 to fall back to the legacy single-prompt ACTION:TOOL protocol.
+NATIVE_TOOLS_ENABLED = _env("RIN_NATIVE_TOOLS", default="1").strip().lower() in {"1", "true", "yes"}
+# Model calls per turn, including the final answer (so up to N-1 tool rounds).
+AGENT_MAX_STEPS = int(_env("RIN_AGENT_MAX_STEPS", default="4"))
+
+# Escalation (ask_expert tool): the local model hands hard questions to a
+# stronger model. "auto" tries the cloud model and falls back to the local
+# model with thinking on; "cloud" or "local" pins one; "off" removes the tool.
+EXPERT_BACKEND = _env("RIN_EXPERT_BACKEND", default="auto").strip().lower()
+EXPERT_MODEL = _env("RIN_EXPERT_MODEL", default="gpt-5.5").strip()
+# Reasoning effort for the cloud expert ("" = model default). Low keeps voice replies quick.
+EXPERT_REASONING_EFFORT = _env("RIN_EXPERT_REASONING_EFFORT", default="low").strip().lower()
+EXPERT_MAX_PER_HOUR = int(_env("RIN_EXPERT_MAX_PER_HOUR", default="30"))
+
+# Post-turn memory extraction and the rolling session summary run in the
+# background, batched across turns, once Rin has been idle for
+# BACKGROUND_IDLE_SEC — or sooner when BACKGROUND_BATCH_TURNS turns have piled
+# up or the oldest has waited BACKGROUND_MAX_DELAY_SEC (never mid-turn).
+BACKGROUND_IDLE_SEC = float(_env("RIN_BACKGROUND_IDLE_SEC", default="6"))
+BACKGROUND_BATCH_TURNS = int(_env("RIN_BACKGROUND_BATCH_TURNS", default="3"))
+BACKGROUND_MAX_DELAY_SEC = float(_env("RIN_BACKGROUND_MAX_DELAY_SEC", default="90"))
 # Voice-ID hysteresis: after a confident match we keep the user "verified"
 # for this many seconds even if a follow-up frame dips below threshold.
 # Stops tool access (and therefore the spoken reply) from flickering on
@@ -331,6 +384,12 @@ VISION_MODEL = _env("RIN_VISION_MODEL", default="gpt-4o-mini").strip()
 # Vision model for local image analysis -- MUST be a multimodal model (e.g. qwen3-vl:8b).
 # Does NOT fall back to LOCAL_MODEL_NAME because the text model may not support images.
 LOCAL_VISION_MODEL = _env("RIN_LOCAL_VISION_MODEL", default="qwen3-vl:8b").strip()
+# Without an explicit context Ollama loads qwen3-vl:8b with 32k tokens (10 GB of
+# VRAM vs 6.5 GB at 8k). Screenshots are downscaled to fit: a raw 4K capture is
+# ~8k image tokens on its own.
+OLLAMA_VISION_NUM_CTX = int(_env("RIN_OLLAMA_VISION_NUM_CTX", default="8192"))
+OLLAMA_VISION_KEEP_ALIVE = _env("RIN_OLLAMA_VISION_KEEP_ALIVE", default="-1").strip()   # Set to 5m if different model from chat
+VISION_MAX_IMAGE_SIDE = int(_env("RIN_VISION_MAX_IMAGE_SIDE", default="1920"))
 IMAGE_GEN_MODEL = _env("RIN_IMAGE_GEN_MODEL", default="gpt-image-1").strip()
 SCREENSHOT_DIR = _env("RIN_SCREENSHOT_DIR", default="screenshots").strip() or "screenshots"
 IMAGE_OUTPUT_DIR = _env("RIN_IMAGE_OUTPUT_DIR", default="generated_images").strip() or "generated_images"
@@ -360,6 +419,9 @@ VOICE_VERIFY_MIN_SECONDS = float(_env("RIN_VOICE_VERIFY_MIN_SECONDS", default="1
 VOICE_VERIFY_MAX_RETRIES = int(_env("RIN_VOICE_VERIFY_MAX_RETRIES", default="4"))
 VOICE_ENROLL_PHRASES = int(_env("RIN_VOICE_ENROLL_PHRASES", default="3"))
 VOICE_CALIB_SIGMA = float(_env("RIN_VOICE_CALIB_SIGMA", default="2.0"))
+# Unused by the CLI barge-in path. The old 0.85 bar sat above the ECAPA
+# scores this mic actually produces (~0.65–0.73), so interruption never
+# armed. CLI barge-in now uses the same verified-voice check as tools.
 BARGE_IN_MIN_VOICE_SCORE = float(_env("RIN_BARGE_IN_MIN_VOICE_SCORE", default="0.85"))
 VOICE_EMB_HISTORY = int(_env("RIN_VOICE_EMB_HISTORY", default="5"))
 VOICE_EMB_UPDATE_MIN_SCORE = float(_env("RIN_VOICE_EMB_UPDATE_MIN_SCORE", default="0.85"))
@@ -492,12 +554,16 @@ DISCORD_GROUP_BUSY_WINDOW = float(_env("RIN_DISCORD_GROUP_BUSY_WINDOW", default=
 # Speech effects (filler words, self-interruptions)
 ENABLE_SPEECH_EFFECTS = _env("RIN_ENABLE_SPEECH_EFFECTS", default="1").strip().lower() in {"1", "true", "yes"}
 
-# Minimum number of characters the first emitted "sentence" must reach before
-# it is dispatched to the TTS pipeline. Stops pathological cases where the LLM
-# emits a single-token fragment like "Yes." or "1." and immediately triggers
-# a TTS round-trip with an unusable chunk. 0 disables the threshold (current
-# behavior). Typical values: 8-20.
-TTS_FIRST_SENTENCE_MIN_CHARS = int(_env("RIN_TTS_FIRST_SENTENCE_MIN_CHARS", default="0"))
+# Hold the opening line until it is at least this long (or the reply ends).
+# A 30-character setup ("What do you call a fake noodle?") plus its punchline
+# should be one clip, not two Azure trips with a gap between them.
+TTS_FIRST_SENTENCE_MIN_CHARS = int(_env("RIN_TTS_FIRST_SENTENCE_MIN_CHARS", default="40"))
+# After the first clip, keep merging sentences under this length. 0 disables.
+TTS_SENTENCE_MIN_CHARS = int(_env("RIN_TTS_SENTENCE_MIN_CHARS", default="72"))
+
+# Pause left after Azure's padding is trimmed. Natural speech is ~80-150 ms;
+# 250 ms plus any leftover synth delay sounded like Rin was hesitating.
+TTS_SENTENCE_PAUSE_MS = int(_env("RIN_TTS_SENTENCE_PAUSE_MS", default="250"))
 
 # =========================
 # Robot / embodiment scaffold

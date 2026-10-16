@@ -8,8 +8,11 @@ import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
-from typing import Callable, Optional
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
 import re
+
+if TYPE_CHECKING:
+    from brains.chat import ChatResult
 
 
 @dataclass(frozen=True)
@@ -22,6 +25,10 @@ class OllamaConfig:
     num_ctx: int = 0  # 0 = use model default
     temperature: float = 0.0  # 0 = use model default
     repeat_penalty: float = 0.0  # 0 = use model default
+    top_p: float = 0.0  # 0 = use model default
+    top_k: int = 0  # 0 = use model default
+    think: bool = False
+    max_image_side: int = 0  # vision_chat downscales larger images; 0 = send as-is
 
 
 def _healthcheck(cfg: OllamaConfig, timeout_s: float = 1.0) -> bool:
@@ -146,6 +153,10 @@ def _build_options(cfg: OllamaConfig) -> dict:
         opts["temperature"] = cfg.temperature
     if cfg.repeat_penalty > 0:
         opts["repeat_penalty"] = cfg.repeat_penalty
+    if cfg.top_p > 0:
+        opts["top_p"] = cfg.top_p
+    if cfg.top_k > 0:
+        opts["top_k"] = cfg.top_k
     return opts
 
 
@@ -163,6 +174,7 @@ def chat(
             {"role": "user", "content": user_text},
         ],
         "stream": False,
+        "think": cfg.think,
     }
     keep_alive = _normalize_keep_alive(cfg.keep_alive)
     if keep_alive:
@@ -211,7 +223,7 @@ def chat_stream(
 
     Returns the full concatenated response text.
     """
-    import re as _re
+    from brains.stream_split import streaming_sentences
 
     url = cfg.host.rstrip("/") + "/api/chat"
     payload = {
@@ -221,6 +233,7 @@ def chat_stream(
             {"role": "user", "content": user_text},
         ],
         "stream": True,
+        "think": cfg.think,
     }
     keep_alive = _normalize_keep_alive(cfg.keep_alive)
     if keep_alive:
@@ -236,13 +249,17 @@ def chat_stream(
         method="POST",
     )
 
-    _SENTENCE_END = _re.compile(r'[.!?…]\s*$')
-
     full_text = ""
-    buffer = ""
     _t_request = time.perf_counter()
     _t_first_token = 0.0
-    _sentence_count = 0
+
+    def _emit(sentence: str) -> None:
+        if splitter is not None and splitter.count == 1:
+            print(f"[STREAM] first-token: {_t_first_token - _t_request:.2f}s, "
+                  f"first-sentence: {time.perf_counter() - _t_request:.2f}s")
+        on_sentence(sentence)
+
+    splitter = streaming_sentences(_emit, first_sentence_min_chars) if on_sentence else None
 
     try:
         with urllib.request.urlopen(req, timeout=timeout_s) as resp:
@@ -265,31 +282,8 @@ def chat_stream(
                     _t_first_token = time.perf_counter()
 
                 full_text += token
-                buffer += token
-
-                if on_sentence and _SENTENCE_END.search(buffer):
-                    sentence = buffer.strip()
-                    # Defer the first emission if the buffered text hasn't
-                    # reached the configured minimum length yet. Prevents
-                    # single-word first "sentences" ("Yes.") from spawning
-                    # an expensive TTS round-trip on a useless fragment.
-                    defer = (
-                        sentence
-                        and _sentence_count == 0
-                        and first_sentence_min_chars > 0
-                        and len(sentence) < first_sentence_min_chars
-                    )
-                    if sentence and not defer:
-                        _sentence_count += 1
-                        if _sentence_count == 1:
-                            print(f"[STREAM] first-token: {_t_first_token - _t_request:.2f}s, "
-                                  f"first-sentence: {time.perf_counter() - _t_request:.2f}s")
-                        on_sentence(sentence)
-                        buffer = ""
-                    elif not defer:
-                        # Empty sentence after strip(): safe to clear
-                        buffer = ""
-                    # else: keep buffer intact so next token can extend it
+                if splitter is not None:
+                    splitter.feed(token)
 
                 if chunk.get("done"):
                     break
@@ -304,16 +298,169 @@ def chat_stream(
         raise RuntimeError(f"Ollama HTTP {e.code}: {body or e.reason}") from e
 
     touch_server_alive(cfg)
-    if on_sentence and buffer.strip():
-        _sentence_count += 1
-        if _sentence_count == 1 and _t_first_token:
-            print(f"[STREAM] first-token: {_t_first_token - _t_request:.2f}s, "
-                  f"first-sentence: {time.perf_counter() - _t_request:.2f}s")
-        on_sentence(buffer.strip())
+    if splitter is not None:
+        splitter.flush()
 
     _total = time.perf_counter() - _t_request
-    print(f"[STREAM] done: {_sentence_count} sentence(s) in {_total:.2f}s")
+    _count = splitter.count if splitter is not None else 0
+    print(f"[STREAM] done: {_count} sentence(s) in {_total:.2f}s")
     return full_text.strip()
+
+
+_TOOL_CALL_TEXT_RE = re.compile(r"<tool_call>\s*(\{.*?\})\s*</tool_call>", re.DOTALL)
+
+
+def _to_ollama_messages(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    out: List[Dict[str, Any]] = []
+    for m in messages:
+        role = m.get("role")
+        if role == "assistant" and m.get("tool_calls"):
+            # Qwen's template renders an assistant turn's content OR its tool
+            # calls, never both; keep the calls so the tool responses line up.
+            out.append({
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {"function": {"name": c.name, "arguments": c.arguments}}
+                    for c in m["tool_calls"]
+                ],
+            })
+        elif role == "tool":
+            out.append({"role": "tool", "content": m.get("content", ""), "tool_name": m.get("name", "")})
+        else:
+            out.append({"role": role, "content": m.get("content", "")})
+    return out
+
+
+def chat_messages(
+    cfg: OllamaConfig,
+    messages: List[Dict[str, Any]],
+    *,
+    tools: Optional[List[Dict[str, Any]]] = None,
+    on_sentence: Optional[Callable[[str], None]] = None,
+    first_sentence_min_chars: int = 0,
+    timeout_s: float = 90.0,
+) -> "ChatResult":
+    """Multi-turn chat with optional native tool calling, streamed sentence by sentence."""
+    from brains.chat import ChatResult, ToolCallRequest
+    from brains.stream_split import streaming_sentences
+
+    payload: Dict[str, Any] = {
+        "model": cfg.model,
+        "messages": _to_ollama_messages(messages),
+        "stream": True,
+        "think": cfg.think,
+    }
+    if tools:
+        payload["tools"] = tools
+    keep_alive = _normalize_keep_alive(cfg.keep_alive)
+    if keep_alive:
+        payload["keep_alive"] = keep_alive
+    opts = _build_options(cfg)
+    if opts:
+        payload["options"] = opts
+    req = urllib.request.Request(
+        cfg.host.rstrip("/") + "/api/chat",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+
+    content = ""
+    calls: List[ToolCallRequest] = []
+    splitter = streaming_sentences(on_sentence, first_sentence_min_chars) if on_sentence else None
+    t0 = time.perf_counter()
+    t_first = 0.0
+    stats: Dict[str, Any] = {}
+    try:
+        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+            for raw_line in resp:
+                line = raw_line.decode("utf-8", errors="ignore").strip()
+                if not line:
+                    continue
+                try:
+                    chunk = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if chunk.get("error"):
+                    raise RuntimeError(f"Ollama error: {chunk['error']}")
+                msg = chunk.get("message") or {}
+                for tc in msg.get("tool_calls") or []:
+                    fn = tc.get("function") or {}
+                    args = fn.get("arguments") or {}
+                    if isinstance(args, str):
+                        try:
+                            args = json.loads(args)
+                        except json.JSONDecodeError:
+                            args = {}
+                    calls.append(ToolCallRequest(
+                        id=str(tc.get("id") or f"call_{len(calls) + 1}"),
+                        name=str(fn.get("name") or ""),
+                        arguments=args if isinstance(args, dict) else {},
+                    ))
+                token = msg.get("content") or ""
+                if token:
+                    if not t_first:
+                        t_first = time.perf_counter()
+                    content += token
+                    if splitter is not None:
+                        splitter.feed(token)
+                if chunk.get("done"):
+                    stats = chunk
+                    break
+    except urllib.error.HTTPError as e:
+        body = ""
+        try:
+            body = e.read().decode("utf-8", errors="ignore")
+        except Exception:
+            pass
+        _health_cache_clear(cfg.host)
+        raise RuntimeError(f"Ollama HTTP {e.code}: {body or e.reason}") from e
+
+    touch_server_alive(cfg)
+    if splitter is not None:
+        splitter.flush()
+
+    # Fallback for tool calls the server left in the text instead of parsing.
+    if not calls and "<tool_call>" in content:
+        for m in _TOOL_CALL_TEXT_RE.finditer(content):
+            try:
+                obj = json.loads(m.group(1))
+            except json.JSONDecodeError:
+                continue
+            args = obj.get("arguments") if isinstance(obj.get("arguments"), dict) else {}
+            calls.append(ToolCallRequest(id=f"call_{len(calls) + 1}", name=str(obj.get("name") or ""), arguments=args))
+        content = _TOOL_CALL_TEXT_RE.sub("", content)
+
+    first = f"first-token {t_first - t0:.2f}s, " if t_first else ""
+    prompt_eval = (stats.get("prompt_eval_duration") or 0) / 1e9
+    print(
+        f"[CHAT] local {first}done {time.perf_counter() - t0:.2f}s "
+        f"(prompt {stats.get('prompt_eval_count', '?')} tok / {prompt_eval:.2f}s) "
+        f"tool_calls={[c.name for c in calls]}"
+    )
+    return ChatResult(content=content.strip(), tool_calls=calls)
+
+
+def encode_image_b64(image_path: str, max_side: int) -> str:
+    """Base64 PNG for the vision model, shrunk so its longest side is <= ``max_side``."""
+    import base64
+
+    if max_side > 0:
+        try:
+            import io
+            from PIL import Image
+            with Image.open(image_path) as img:
+                if max(img.size) > max_side:
+                    small = img.convert("RGB")
+                    small.thumbnail((max_side, max_side), Image.LANCZOS)
+                    buf = io.BytesIO()
+                    small.save(buf, format="PNG")
+                    return base64.b64encode(buf.getvalue()).decode("utf-8")
+        except Exception as e:
+            print(f"[VISION] downscale skipped: {e}")
+    with open(image_path, "rb") as f:
+        return base64.b64encode(f.read()).decode("utf-8")
 
 
 def vision_chat(
@@ -330,10 +477,7 @@ def vision_chat(
 
     Returns the model's text response.
     """
-    import base64
-
-    with open(image_path, "rb") as f:
-        b64 = base64.b64encode(f.read()).decode("utf-8")
+    b64 = encode_image_b64(image_path, cfg.max_image_side)
 
     url = cfg.host.rstrip("/") + "/api/chat"
     payload = {
@@ -344,6 +488,7 @@ def vision_chat(
             "images": [b64],
         }],
         "stream": False,
+        "think": cfg.think,
     }
     keep_alive = _normalize_keep_alive(cfg.keep_alive)
     if keep_alive:

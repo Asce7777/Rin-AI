@@ -25,13 +25,15 @@ def start_screen_awareness_thread(
     is_awake_fn: Optional[Callable[[], bool]] = None,
     game_mode_fn: Optional[Callable[[], bool]] = None,
     label: str = "",
-) -> Tuple[Optional["ScreenContext"], bool]:
-    """Spin up the screen-awareness daemon thread, returning ``(ctx, started)``.
+) -> Tuple[Optional["ScreenContext"], Optional[threading.Thread]]:
+    """Spin up the screen-awareness daemon thread, returning ``(ctx, thread)``.
 
     All knobs are read from ``config`` so the caller doesn't have to
     repeat the import dance. The function is idempotent-on-failure:
-    exceptions are caught, logged, and ``(None, False)`` is returned so
-    the caller can fall through cleanly.
+    exceptions are caught, logged, and ``(None, None)`` is returned so
+    the caller can fall through cleanly. Callers join the thread on
+    shutdown (after setting ``stop_event``) so no vision call starts after
+    the final model unload.
 
     ``label`` is appended to the success log line ("CLI" / "Discord")
     so split logs are easy to grep.
@@ -50,10 +52,10 @@ def start_screen_awareness_thread(
         )
     except Exception as e:
         print(f"[SCREEN] Config import failed: {e}")
-        return (None, False)
+        return (None, None)
 
     if not SCREEN_AWARENESS_ENABLED:
-        return (None, False)
+        return (None, None)
 
     # Hard floor on game-mode capture frequency to cap cloud-vision spend
     # — see audit §5. Mirrors the inline computation in both entry points.
@@ -86,21 +88,22 @@ def start_screen_awareness_thread(
                 vision_model_cloud=SCREEN_VISION_MODEL_CLOUD,
             )
 
-        threading.Thread(
+        thread = threading.Thread(
             target=_thread_target,
             daemon=True,
             name=f"screen-awareness-{label or 'main'}",
-        ).start()
+        )
+        thread.start()
         suffix = f" ({label})" if label else ""
         print(
             f"[SCREEN] Screen awareness started{suffix} "
             f"(model={SCREEN_VISION_MODEL}, backend={SCREEN_VISION_BACKEND})."
         )
-        return (ctx, True)
+        return (ctx, thread)
     except Exception as e:
         suffix = f" ({label})" if label else ""
         print(f"[SCREEN] Screen awareness not available{suffix}: {e}")
-        return (None, False)
+        return (None, None)
 
 
 __all__ = ("start_screen_awareness_thread",)

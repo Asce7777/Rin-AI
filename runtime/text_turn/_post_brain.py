@@ -13,7 +13,6 @@ shrinks ``_core.process_text_turn`` to its decision flow.
 """
 from __future__ import annotations
 
-import threading
 from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -29,16 +28,25 @@ from config import (
     RAG_ENABLED,
     RAG_MIN_SCORE,
     RAG_TOP_K,
+    TOOLS_CONFIRM_OPEN_URL,
 )
 from contracts import IntentResult, ResponseDraft, RuntimeState, Transcript
 from memory import MemoryStore
-from memory.decider import decide_and_write_memory
+from memory.decider import decide_and_write_memory_turns
+from runtime.background import MemoryTurn, get_background_scheduler
 from runtime.memory_format import (
     clean_session_highlights_text as _clean_session_highlights_text,
     is_memory_meta_request as _is_memory_meta_request,
     memory_trigger_should_run,
 )
-from runtime.session import update_session_summary
+from runtime.session import (
+    get_session_summary,
+    release_summary_update_lock,
+    render_history_block as _session_history_block,
+    set_session_summary,
+    try_acquire_summary_update_lock,
+    update_session_summary,
+)
 from runtime.session_log import log_session_turn
 from runtime.summarizers import get_user_label as _get_user_label
 from runtime.text_utils import (
@@ -47,9 +55,11 @@ from runtime.text_utils import (
     reply_claims_tool_use as _reply_claims_tool_use,
     sanitize_model_reply as _sanitize_model_reply,
 )
+from runtime.tool_dispatch import format_tool_preview
 from tools import parse_tool_calls, render_tool_results_block
 
 from ._episodic import write_daily_and_weekly_episodic
+from ._natural_tool import friendly_tool_error
 
 
 CallFn = Callable[[str, str, Dict[str, Any]], str]
@@ -75,6 +85,41 @@ _SIMPLE_TOOL_RESULT_REPLY = frozenset({
     "generate_image",
 })
 
+# Tools marked requires_confirmation that are read-only from the user's point
+# of view, so a model-issued call runs without asking.
+_AUTO_CONFIRMED_TOOLS = frozenset({
+    "analyze_screenshot",
+    "analyze_image",
+})
+
+
+def needs_user_confirmation(tool_executor: Any, name: str) -> bool:
+    if not tool_executor.requires_confirmation(name):
+        return False
+    if name in _AUTO_CONFIRMED_TOOLS:
+        return False
+    if name == "open_url" and not TOOLS_CONFIRM_OPEN_URL:
+        return False
+    return True
+
+
+def stage_tool_confirmation(state: RuntimeState, name: str, args: Dict[str, Any], raw: str = "") -> str:
+    """Park a tool call until the user says yes; returns the question to ask.
+
+    ``try_pending_tool_call`` runs it with confirmed=True on the next turn.
+    """
+    state.pending_tool_call = {
+        "name": name,
+        "args": args,
+        "raw": raw,
+        "voice_score": state.recognized_voice_score,
+        "voice_threshold": state.recognized_voice_threshold,
+        "user_id": state.user_id,
+    }
+    preview = format_tool_preview(name, args) or name.replace("_", " ")
+    print(f"[TOOLS] awaiting user confirmation for {name}")
+    return f"I can do that: {preview}. Want me to go ahead?"
+
 
 def build_brain_context(
     *,
@@ -85,9 +130,14 @@ def build_brain_context(
     runtime_context_str: str,
     render_history_block: Callable[[], str],
     render_summary_block: Callable[[], str],
+    include_history: bool = True,
 ) -> str:
     """Assemble the ``runtime + memory + history + summary + tone`` block
-    that feeds the brain call."""
+    that feeds the brain call.
+
+    ``include_history=False`` leaves out the transcript, for callers that send
+    the recent turns as real chat messages instead.
+    """
     mem_block = ""
     if MEMORY_ENABLED and getattr(state, "memory_read_enabled", True):
         # Prefer the prefetched future kicked off before nlu_parse_fn.
@@ -119,7 +169,7 @@ def build_brain_context(
             except Exception:
                 mem_block = ""
 
-    hist_block = render_history_block()
+    hist_block = render_history_block() if include_history else ""
     sum_block = render_summary_block()
 
     ctx_parts = [runtime_context_str]
@@ -194,13 +244,32 @@ def handle_brain_tool_calls(
         print(f"[TOOLS] tool calls blocked for user_id={state.user_id}")
         return draft, tool_cleaned
 
+    # The model's own confirm=true is ignored: writes/deletes are staged and
+    # only run after the user says yes (handled by try_pending_tool_call).
+    gated = next((c for c in tool_calls if needs_user_confirmation(tool_executor, c.name)), None)
+    if gated is not None:
+        ask = stage_tool_confirmation(state, gated.name, gated.args, gated.raw)
+        if on_sentence:
+            try:
+                on_sentence(ask)
+            except Exception as _e:
+                print(f"[TOOLS] on_sentence confirm-prompt error: {_e}")
+        new_draft = ResponseDraft(
+            trace_id=draft.trace_id,
+            text=ask,
+            source=draft.source,
+            uncertainty=draft.uncertainty,
+            meta={**draft.meta, "tool_confirm_pending": True},
+        )
+        return new_draft, ask
+
     tool_results = []
     for call in tool_calls:
         res = tool_executor.execute(
             call.name,
             call.args,
             user_prompt=text_for_brain,
-            confirmed=call.confirmed,
+            confirmed=True,
             trace_id=trace_id,
             user_id=state.user_id,
         )
@@ -235,7 +304,7 @@ def handle_brain_tool_calls(
                 summary = (res.summary or "").strip() or "Done."
                 reply_parts.append(summary)
             else:
-                reply_parts.append(f"Tool failed: {res.error or 'unknown_error'}")
+                reply_parts.append(friendly_tool_error(res.tool_name, res.error))
         synthesized = " ".join(reply_parts).strip() or "Done."
         new_draft = ResponseDraft(
             trace_id=draft.trace_id,
@@ -288,44 +357,50 @@ def schedule_session_summary_async(
     draft_source: str,
     call_local: CallFn,
     call_openai: CallFn,
-    render_history_block: Callable[[], str],
-    get_session_summary: Callable[[], str],
-    set_session_summary: Callable[[str], None],
-    try_acquire_summary_update_lock: Callable[[], bool],
-    release_summary_update_lock: Callable[[], None],
     allow_memory_this_turn: bool,
+    turn_id: str,
 ) -> None:
-    """Kick off the session-summary update in a daemon thread.
+    """Queue the session-summary update for when Rin is idle (runtime.background).
 
     Skips the work entirely for private turns or memory-meta requests.
     """
-    def _run():
+    if not allow_memory_this_turn:
+        print("[SESSION SUMMARY] skipped (private turn)")
+        return
+    if _is_memory_meta_request(text_for_brain):
+        print("[SESSION SUMMARY] skipped (meta request)")
+        return
+
+    # Bound now: the job runs later, after state.user_id may have changed.
+    user_id = state.user_id
+    user_label = _get_user_label(state)
+    write_episodic = MEMORY_ENABLED and state.memory_write_enabled
+    summarizer_kind = "openai" if draft_source == "openai" else "local"
+
+    def summarizer_call(convo_text: str, sys_prompt: str) -> str:
+        meta2: Dict[str, Any] = {}
+        if summarizer_kind == "openai":
+            return call_openai(convo_text, sys_prompt, meta2)
+        return call_local(convo_text, sys_prompt, meta2)
+
+    def _job() -> None:
+        if not try_acquire_summary_update_lock(user_id):
+            return
         try:
-            if not try_acquire_summary_update_lock():
-                return
-            summarizer_kind = "openai" if draft_source == "openai" else "local"
-
-            def summarizer_call(convo_text: str, sys_prompt: str) -> str:
-                meta2: Dict[str, Any] = {}
-                if summarizer_kind == "openai":
-                    return call_openai(convo_text, sys_prompt, meta2)
-                return call_local(convo_text, sys_prompt, meta2)
-
-            prev = get_session_summary()
             updated = update_session_summary(
                 decider_call=summarizer_call,
-                previous_summary=prev,
+                previous_summary=get_session_summary(user_id),
                 user_text=text,
                 assistant_text=reply,
-                recent_history=render_history_block(),
-                user_label=_get_user_label(state),
+                recent_history=_session_history_block(user_id, max_lines=24),
+                user_label=user_label,
                 assistant_label="Rin",
             )
-            set_session_summary(updated)
-            if MEMORY_ENABLED and state.memory_write_enabled and updated:
+            set_session_summary(user_id, updated)
+            if write_episodic and updated:
                 cleaned_bullets = _clean_session_highlights_text(
                     text=updated,
-                    user_label=_get_user_label(state),
+                    user_label=user_label,
                     assistant_label="Rin",
                 )
                 cleaned_summary = "\n".join(f"- {b}" for b in cleaned_bullets).strip()
@@ -334,7 +409,7 @@ def schedule_session_summary_async(
 
                 write_daily_and_weekly_episodic(
                     mem_store,
-                    user_id=state.user_id,
+                    user_id=user_id,
                     cleaned_summary=cleaned_summary,
                     now_dt=datetime.now(),
                     ttl_days=EPISODIC_TTL_DAYS,
@@ -344,15 +419,9 @@ def schedule_session_summary_async(
         except Exception as e:
             print(f"\n[SESSION SUMMARY ERROR] {e}")
         finally:
-            release_summary_update_lock()
+            release_summary_update_lock(user_id)
 
-    if not allow_memory_this_turn:
-        print("[SESSION SUMMARY] skipped (private turn)")
-        return
-    if _is_memory_meta_request(text_for_brain):
-        print("[SESSION SUMMARY] skipped (meta request)")
-        return
-    threading.Thread(target=_run, daemon=True).start()
+    get_background_scheduler().submit(user_id, turn_id=turn_id, summary_job=_job)
 
 
 # Action types that block memory writes (hard control / list-style commands).
@@ -381,65 +450,69 @@ def schedule_memory_write_async(
     actions_executed: List[Dict[str, Any]],
     pending_before_turn: bool,
     allow_memory_this_turn: bool,
+    turn_id: str,
 ) -> None:
-    """Kick off the auto-memory decider in a daemon thread.
+    """Queue this turn for the batched memory decider (runtime.background).
 
     Skips writes for hard-control turns, confirm responses, and memory-meta
     requests. Honors ``MEMORY_TRIGGERS_ENABLED`` as a coarse rate-limiter.
     """
-    if not allow_memory_this_turn:
+    if not allow_memory_this_turn or not MEMORY_ENABLED:
+        return
+    if not getattr(state, "memory_write_enabled", True):
+        return
+    if pending_before_turn and (_is_affirmation(text) or _is_negation(text)):
+        print("[MEMORY] skipped (confirm response)")
+        return
+    if _is_memory_meta_request(text_for_brain):
+        print("[MEMORY] skipped (meta request)")
+        return
+    if any(a.type in _MEMORY_WRITE_BLOCKING_ACTIONS for a in nlu_actions):
+        print("[MEMORY] skipped (hard control)")
+        return
+    if MEMORY_TRIGGERS_ENABLED and not memory_trigger_should_run(text_for_brain):
         return
 
-    def _run():
-        try:
-            if not MEMORY_ENABLED:
-                return
-            if not getattr(state, "memory_write_enabled", True):
-                return
-            if not allow_memory_this_turn:
-                return
-            if pending_before_turn and (_is_affirmation(text) or _is_negation(text)):
-                print("[MEMORY] skipped (confirm response)")
-                return
-            if _is_memory_meta_request(text_for_brain):
-                print("[MEMORY] skipped (meta request)")
-                return
-            if any(a.type in _MEMORY_WRITE_BLOCKING_ACTIONS for a in nlu_actions):
-                print(f"[MEMORY] skipped (hard control)")
-                return
-            if MEMORY_TRIGGERS_ENABLED and not memory_trigger_should_run(text_for_brain):
-                return
+    user_id = state.user_id
 
-            if MEMORY_DECIDER_MODE == "always_cloud":
-                decider_kind = "openai"
-            elif MEMORY_DECIDER_MODE == "always_local":
-                decider_kind = "local"
-            else:
-                decider_kind = "openai" if draft_source == "openai" else "local"
+    def _runner(turns: List[MemoryTurn]) -> None:
+        if MEMORY_DECIDER_MODE == "always_cloud":
+            decider_kind = "openai"
+        elif MEMORY_DECIDER_MODE == "always_local":
+            decider_kind = "local"
+        else:
+            decider_kind = "openai" if turns[-1].draft_source == "openai" else "local"
 
-            def decider_call(convo_text: str, sys_prompt: str) -> str:
-                meta2: Dict[str, Any] = {}
-                if decider_kind == "openai":
-                    return call_openai(convo_text, sys_prompt, meta2)
-                return call_local(convo_text, sys_prompt, meta2)
+        def decider_call(convo_text: str, sys_prompt: str) -> str:
+            meta2: Dict[str, Any] = {}
+            if decider_kind == "openai":
+                return call_openai(convo_text, sys_prompt, meta2)
+            return call_local(convo_text, sys_prompt, meta2)
 
-            meta = decide_and_write_memory(
-                store=mem_store,
-                user_id=state.user_id,
-                user_text=text,
-                assistant_text=reply,
-                decider_call=decider_call,
-                decider_source=decider_kind,
-                allow_store_assistant_commitments=MEMORY_STORE_ASSISTANT_COMMITMENTS,
-                actions_executed=actions_executed,
-                user_display_name=state.user_id,
-            )
-            if meta.get("wrote", 0) > 0:
-                print(f"\n[MEMORY] wrote={meta.get('wrote')} items={meta.get('written')}")
-        except Exception as e:
-            print(f"\n[MEMORY WRITE ERROR] {e}")
+        meta = decide_and_write_memory_turns(
+            store=mem_store,
+            user_id=user_id,
+            turns=[(t.user_text, t.assistant_text) for t in turns],
+            decider_call=decider_call,
+            decider_source=decider_kind,
+            allow_store_assistant_commitments=MEMORY_STORE_ASSISTANT_COMMITMENTS,
+            actions_executed=[a for t in turns for a in t.actions_executed],
+            user_display_name=user_id,
+        )
+        if meta.get("wrote", 0) > 0:
+            print(f"\n[MEMORY] wrote={meta.get('wrote')} items={meta.get('written')}")
 
-    threading.Thread(target=_run, daemon=True).start()
+    get_background_scheduler().submit(
+        user_id,
+        turn_id=turn_id,
+        memory_turn=MemoryTurn(
+            user_text=text,
+            assistant_text=reply,
+            draft_source=draft_source,
+            actions_executed=list(actions_executed),
+        ),
+        memory_runner=_runner,
+    )
 
 
 __all__ = (

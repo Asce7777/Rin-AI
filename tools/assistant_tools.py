@@ -70,9 +70,9 @@ def register_assistant_tools(registry: ToolRegistry) -> None:
             args_schema={
                 "type": "object",
                 "properties": {
-                    "text": {"type": "string"},
-                    "in_minutes": {"type": "number"},
-                    "at": {"type": "string"},
+                    "text": {"type": "string", "description": "What to remind the user about."},
+                    "in_minutes": {"type": "number", "description": "Minutes from now."},
+                    "at": {"type": "string", "description": "Local time as HH:MM (24h)."},
                 },
                 "required": ["text"],
             },

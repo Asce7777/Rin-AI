@@ -7,6 +7,7 @@ Makes Rin feel more natural and conversational.
 """
 from __future__ import annotations
 
+import random
 import re
 import time
 from dataclasses import dataclass, field
@@ -149,8 +150,12 @@ class ConversationContext:
     last_user_speech_at: float = 0.0
     last_rin_speech_at: float = 0.0
 
-    # Silence-initiated interjection cooldown
+    # Silence-initiated interjection bookkeeping.
+    # silence_followups counts unprompted lines during the current lull and
+    # resets when the user speaks. Later attempts wait longer; after the cap
+    # she lets the silence sit.
     last_silence_initiated_at: float = 0.0
+    silence_followups: int = 0
 
     # User said "hold on" / "wait" / "let me think"
     user_asked_for_time: bool = False
@@ -178,10 +183,13 @@ class ConversationContext:
         if len(self.tone_history) > self._max_tone_history:
             self.tone_history = self.tone_history[-self._max_tone_history:]
 
-        # Detect "hold on" / thinking requests
+        # A real utterance ends the lull. "Hold on" still buys extra quiet.
+        self.silence_followups = 0
         if self._is_thinking_request(text):
             self.user_asked_for_time = True
             self.user_asked_for_time_at = time.time()
+        else:
+            self.user_asked_for_time = False
 
     def set_rin_spoke(self, text: str, *, is_question: bool = False) -> None:
         self.last_rin_text = (text or "").strip()
@@ -207,6 +215,11 @@ class ConversationContext:
     def mark_silence_initiated(self) -> None:
         self.last_silence_initiated_at = time.time()
 
+    def note_silence_followup(self) -> None:
+        """Count an unprompted line so the next one waits longer."""
+        self.silence_followups += 1
+        self.mark_silence_initiated()
+
     def reset_pending_question(self) -> None:
         """Clear any awaiting-answer state.
 
@@ -217,6 +230,7 @@ class ConversationContext:
         self.pending_question = False
         self.pending_question_at = 0.0
         self.pending_question_text = ""
+        self.silence_followups = 0
 
     def get_dominant_tone(self) -> EmotionalTone:
         """Get the dominant emotional tone from recent history."""
@@ -514,11 +528,91 @@ def should_rin_engage(
     return False
 
 
-# Default thresholds
-NUDGE_SILENCE_SEC = 3.0
-CONTINUE_SILENCE_SEC = 10.0
-HOLD_ON_EXTEND_SEC = 12.0
-SILENCE_COOLDOWN_SEC = 45.0
+# Default thresholds. The first unprompted line waits out a real pause.
+# Later ones in the same lull wait longer, then she stops.
+NUDGE_SILENCE_SEC = 14.0
+CONTINUE_SILENCE_SEC = 22.0
+HOLD_ON_EXTEND_SEC = 20.0
+MAX_SILENCE_FOLLOWUPS = 3
+# Silence required before follow-up 2 and 3, measured from her previous
+# unprompted line (the clock restarts when she speaks).
+LATER_FOLLOWUP_SILENCE_SEC = (36.0, 65.0)
+
+_SIGNOFF_RE = re.compile(
+    r"\b(good\s*night|goodnight|goodbye|bye for now|sleep well|sweet dreams)\b",
+    re.IGNORECASE,
+)
+
+
+def _is_signoff(text: str) -> bool:
+    return bool(_SIGNOFF_RE.search(text or ""))
+
+
+def silence_required(
+    ctx: ConversationContext,
+    *,
+    nudge_silence_sec: float = NUDGE_SILENCE_SEC,
+    continue_silence_sec: float = CONTINUE_SILENCE_SEC,
+    hold_on_extend_sec: float = HOLD_ON_EXTEND_SEC,
+) -> Optional[float]:
+    """Seconds of mutual quiet needed before the next unprompted line.
+
+    ``None`` means stay quiet (she still has the floor, the lull is used up,
+    nobody has actually talked yet, or she just said goodnight).
+    """
+    if ctx.floor_state == FloorState.RIN_HAS_FLOOR:
+        return None
+    if ctx.silence_followups >= MAX_SILENCE_FOLLOWUPS:
+        return None
+    if not ctx.last_rin_speech_at or not ctx.last_user_speech_at:
+        return None
+    if _is_signoff(ctx.last_rin_text):
+        return None
+    if ctx.silence_followups == 0:
+        # A real unanswered question gets a shorter pause than an exchange
+        # that already landed. Stock closers are not questions — see
+        # is_rin_question — so "what's on your mind?" does not take this path.
+        need = nudge_silence_sec if ctx.pending_question else continue_silence_sec
+        if ctx.user_asked_for_time:
+            need += hold_on_extend_sec
+        return need
+    gaps = LATER_FOLLOWUP_SILENCE_SEC
+    return gaps[min(ctx.silence_followups - 1, len(gaps) - 1)]
+
+
+def listen_timeout_for_interjection(
+    ctx: Optional[ConversationContext],
+    *,
+    nudge_silence_sec: float = NUDGE_SILENCE_SEC,
+    continue_silence_sec: float = CONTINUE_SILENCE_SEC,
+    hold_on_extend_sec: float = HOLD_ON_EXTEND_SEC,
+    now: Optional[float] = None,
+    jitter_sec: float = 0.0,
+) -> float:
+    """How long to block in the mic before checking the silence policy again.
+
+    ``0`` means wait for the user indefinitely. A small positive value is the
+    remaining pause before she may speak. ``jitter_sec`` stretches that wait
+    so she doesn't come back on a metronome.
+    """
+    if ctx is None:
+        return 0.0
+    need = silence_required(
+        ctx,
+        nudge_silence_sec=nudge_silence_sec,
+        continue_silence_sec=continue_silence_sec,
+        hold_on_extend_sec=hold_on_extend_sec,
+    )
+    if need is None:
+        return 0.0
+    now = time.time() if now is None else now
+    silence = min(now - ctx.last_rin_speech_at, now - ctx.last_user_speech_at)
+    remain = need - silence
+    if remain < 0.3:
+        remain = 0.3
+    if jitter_sec > 0:
+        remain += random.uniform(0.0, jitter_sec)
+    return remain
 
 
 def decide_interjection(
@@ -527,67 +621,110 @@ def decide_interjection(
     nudge_silence_sec: float = NUDGE_SILENCE_SEC,
     continue_silence_sec: float = CONTINUE_SILENCE_SEC,
     hold_on_extend_sec: float = HOLD_ON_EXTEND_SEC,
-    cooldown_sec: float = SILENCE_COOLDOWN_SEC,
+    cooldown_sec: float = 0.0,
+    now: Optional[float] = None,
 ) -> tuple[InterjectionType, str]:
+    """Decide whether to interject during silence and how.
+
+    Returns ``(interjection_type, suggested_line)``. The line is filled in by
+    :func:`generate_continue_topic_line` — this function only decides timing.
+    ``cooldown_sec`` is accepted for older callers and ignored; spacing comes
+    from :func:`silence_required` so she can come back more than once.
+    Does not mutate ``ctx``. Call :meth:`ConversationContext.note_silence_followup`
+    after the line is actually spoken.
     """
-    Decide whether to interject during silence and how.
-    Returns (interjection_type, suggested_line).
-    """
-    now = time.time()
-    if ctx.floor_state == FloorState.RIN_HAS_FLOOR:
+    del cooldown_sec  # spacing is per-attempt, not a one-shot lockout
+    need = silence_required(
+        ctx,
+        nudge_silence_sec=nudge_silence_sec,
+        continue_silence_sec=continue_silence_sec,
+        hold_on_extend_sec=hold_on_extend_sec,
+    )
+    if need is None:
         return "none", ""
-
-    if (now - ctx.last_silence_initiated_at) < cooldown_sec:
+    now = time.time() if now is None else now
+    silence_since_rin = now - ctx.last_rin_speech_at
+    silence_since_user = now - ctx.last_user_speech_at
+    if silence_since_rin < need or silence_since_user < need:
         return "none", ""
-
-    silence_since_rin = now - ctx.last_rin_speech_at if ctx.last_rin_speech_at else 999.0
-    silence_since_user = now - ctx.last_user_speech_at if ctx.last_user_speech_at else 999.0
-
-    # Rin asked a question and it's been quiet -> nudge
-    if ctx.pending_question and ctx.last_rin_speech_at:
-        threshold = hold_on_extend_sec if ctx.user_asked_for_time else nudge_silence_sec
-        if silence_since_rin >= threshold:
-            ctx.mark_silence_initiated()
-            return "nudge", "Take your time — what do you think?"
-
-    # Exchange complete, long silence -> continue topic
-    if ctx.last_user_speech_at and ctx.last_rin_speech_at and ctx.floor_state == FloorState.FREE:
-        if silence_since_rin >= continue_silence_sec and silence_since_user >= continue_silence_sec:
-            ctx.mark_silence_initiated()
-            return "continue_topic", ""
-
-    return "none", ""
+    if ctx.pending_question and ctx.silence_followups == 0:
+        return "nudge", ""
+    return "continue_topic", ""
 
 
-_CONTINUE_TOPIC_SYSTEM_PROMPT = """\
-You are Rin. The conversation went quiet after a completed exchange. \
-Generate ONE short, casual line (max ~15 words) that naturally picks the \
-conversation back up — follow up on the last topic, ask a related question, \
-or offer a thought about it. Do NOT say "how can I help" — you're a friend, \
-not a call center. Do NOT use ACTION lines or tool calls."""
+def _continue_topic_prompt(attempt: int, *, pending_question: bool) -> str:
+    if attempt <= 0 and pending_question:
+        goal = (
+            "They haven't answered yet. ONE short, low-pressure line that "
+            "acknowledges the pause. Do not repeat your question."
+        )
+    elif attempt <= 0:
+        goal = (
+            "Pick the thread back up with ONE specific follow-up on what you "
+            "were just talking about: a small observation, a related thought, "
+            "or one concrete question. Not a generic check-in."
+        )
+    elif attempt == 1:
+        goal = (
+            "You already spoke once into this silence. Try once more, softer, "
+            "and don't repeat yourself. Prefer a statement over a question."
+        )
+    else:
+        goal = (
+            "This is your last unprompted line for now. Wind down kindly and "
+            "leave the door open. Do not ask a question."
+        )
+    return (
+        "You are Rin, talking to a friend. The conversation went quiet.\n"
+        f"{goal}\n"
+        "ONE line, max 14 words, casual, contractions. "
+        'Never say "what\'s on your mind", "what do you think", "how can I help", '
+        '"anything else", or "let me know". '
+        "No ACTION lines. No quotes around the line."
+    )
 
 
-def generate_continue_topic_line(ctx: ConversationContext, call_local) -> str:
-    """Generate a topic-continuation line for a long-silence interjection.
+# Spoken when the local model doesn't return a usable line. Indexed by attempt.
+_FOLLOWUP_FALLBACKS = (
+    ("Still with you.", "No rush.", "I'll be right here."),
+    ("All good, I'm around.", "Take your time.", "Not going anywhere."),
+    ("I'll leave you to it.", "Ping me when you want to pick that back up.", "Okay, I'll hush."),
+)
 
-    ``decide_interjection()`` signals *when* to continue the topic but has
-    no LLM access, so the suggested line comes from here. Returns "" on
-    failure so callers can simply skip speaking.
+
+def generate_continue_topic_line(ctx: ConversationContext, call_local, attempt: int = 0) -> str:
+    """Generate one unprompted line for the current lull.
+
+    ``attempt`` is how many unprompted lines she has already spoken this lull
+    (0 = first). Returns "" when there is no conversation to continue.
     """
     user_part = (ctx.last_user_text or "").strip()[:300]
     rin_part = (ctx.last_rin_text or "").strip()[:300]
     if not user_part and not rin_part:
         return ""
     convo = f"User last said: {user_part}\nYou last said: {rin_part}"
+    line = ""
     try:
         meta: dict = {}
-        line = call_local(convo, _CONTINUE_TOPIC_SYSTEM_PROMPT, meta)
-        line = (line or "").strip().splitlines()[0].strip() if line else ""
-        if line and len(line) < 200 and not line.upper().startswith("ACTION:"):
-            return line
+        raw = call_local(
+            convo,
+            _continue_topic_prompt(attempt, pending_question=ctx.pending_question),
+            meta,
+        )
+        line = (raw or "").strip().splitlines()[0].strip() if raw else ""
+        line = strip_trailing_stock_closer(line.strip("\"'"))
     except Exception as e:
         print(f"[CONVERSATION] continue_topic generation failed: {e}")
-    return ""
+        line = ""
+    if (
+        not line
+        or len(line) >= 200
+        or line.upper().startswith("ACTION:")
+        or is_stock_closer(line)
+    ):
+        pool = _FOLLOWUP_FALLBACKS[min(max(attempt, 0), len(_FOLLOWUP_FALLBACKS) - 1)]
+        line = pool[attempt % len(pool)]
+    return line
 
 
 def should_use_backchannel(
@@ -599,16 +736,96 @@ def should_use_backchannel(
     return intent_confidence < threshold
 
 
+_SENT_SPLIT_RE = re.compile(r"(?<=[.!?])\s+")
+
+# Generic hand-backs. A specific question ("what do you think about the
+# config?") does not match, because of the extra words before the end.
+_STOCK_CLOSER_RE = re.compile(
+    r"^(?:(?:so|anyway|well|hey|ok|okay)[, ]+)?"
+    r"(?:"
+    r"what(?:'s|\s+is)\s+on\s+your\s+mind(?:\s+today|\s+though)?"
+    r"|what(?:'re|\s+are)\s+you\s+thinking(?:\s+about)?"
+    r"|what\s+do\s+you\s+think"
+    r"|what(?:'s|\s+is)\s+up"
+    r"|what(?:'s|\s+is)\s+going\s+on"
+    r"|anything\s+else(?:\s+on\s+your\s+mind)?"
+    r"|what\s+else(?:\s+is\s+on\s+your\s+mind)?"
+    r"|let\s+me\s+know\s+if\s+you\s+need(?:\s+anything|\s+me)?"
+    r"|how\s+can\s+i\s+help(?:\s+you)?"
+    r"|what\s+can\s+i\s+(?:help\s+you\s+with|do\s+for\s+you)"
+    r"|is\s+there\s+anything\s+else"
+    r"|anything\s+you\s+want\s+to\s+talk\s+about"
+    r")\s*\??$",
+    re.IGNORECASE,
+)
+
+_GLUED_CLOSER_RE = re.compile(
+    r"(?:\s*[—–-]\s*|\s*,\s*)(?:so\s+)?"
+    r"(?:"
+    r"what(?:'s|\s+is)\s+on\s+your\s+mind(?:\s+today)?"
+    r"|what\s+do\s+you\s+think"
+    r"|anything\s+else"
+    r"|let\s+me\s+know\s+if\s+you\s+need\s+anything"
+    r"|how\s+can\s+i\s+help"
+    r")\s*\??$",
+    re.IGNORECASE,
+)
+
+
+def _normalize_apostrophes(text: str) -> str:
+    return (text or "").replace("\u2019", "'").replace("\u2018", "'").strip()
+
+
+def is_stock_closer(text: str) -> bool:
+    """True when ``text`` is only a generic hand-back, not a real question."""
+    s = _normalize_apostrophes(text)
+    if not s:
+        return False
+    # Compare the last sentence, so a lead-in doesn't hide the closer.
+    parts = [p.strip() for p in _SENT_SPLIT_RE.split(s) if p.strip()]
+    last = parts[-1] if parts else s
+    return bool(_STOCK_CLOSER_RE.match(last))
+
+
+def strip_trailing_stock_closer(text: str) -> str:
+    """Drop a trailing "what's on your mind?" from a reply that already said something.
+
+    A reply that is *only* that line is left alone — silence is worse than
+    one generic question. The streaming path drops a lone closer when earlier
+    sentences were already spoken.
+    """
+    raw = _normalize_apostrophes(text)
+    if not raw:
+        return text or ""
+    parts = [p.strip() for p in _SENT_SPLIT_RE.split(raw) if p.strip()]
+    if len(parts) >= 2 and _STOCK_CLOSER_RE.match(parts[-1]):
+        cut = raw.rfind(parts[-1])
+        if cut > 0:
+            raw = raw[:cut].rstrip()
+    glued = _GLUED_CLOSER_RE.sub("", raw).rstrip(" ,—–-")
+    if glued and glued != raw:
+        raw = glued.strip()
+    return raw
+
+
 def is_rin_question(reply: str) -> bool:
-    """Heuristic: did Rin just ask a question?"""
+    """Heuristic: did Rin just ask a question she is actually waiting on?
+
+    Stock closers ("what's on your mind?") are not questions. Treating them
+    as one made her poke the user a few seconds later.
+    """
     if not isinstance(reply, str) or not reply:
         return False
-    r = reply.strip()
+    r = strip_trailing_stock_closer(reply).strip()
     if not r:
         return False
-    if r.endswith("?"):
+    parts = [p.strip() for p in _SENT_SPLIT_RE.split(r) if p.strip()]
+    last = parts[-1] if parts else r
+    if is_stock_closer(last):
+        return False
+    if last.endswith("?"):
         return True
-    rl = r.lower()
+    rl = last.lower()
     if rl.startswith(("tell me", "what do you", "do you want", "would you", "could you", "can you ")):
         return True
     return False

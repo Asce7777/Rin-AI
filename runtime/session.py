@@ -1,15 +1,36 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import sqlite3
 import threading
 import re
-from typing import Dict, List, Tuple
+import time
+from typing import Dict, List, Optional, Tuple
 
 # =========================
-# Session history (RAM) - per user
+# Session history (RAM, mirrored to SQLite) - per user
 # =========================
 _session_history: Dict[str, List[Tuple[str, str]]] = {}
 _session_history_lock = threading.RLock()
+
+_SESSION_TURNS_SQL = """
+CREATE TABLE IF NOT EXISTS session_turns (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id TEXT NOT NULL,
+    role TEXT NOT NULL,
+    text TEXT NOT NULL,
+    ts REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_session_turns_user ON session_turns(user_id, id);
+"""
+_RESUME_MAX_LINES = 24
+_KEEP_ROWS_PER_USER = 200
+
+_persist_lock = threading.Lock()
+_persist_conn: Optional[sqlite3.Connection] = None
+_persist_path_override: Optional[str] = None
+_persist_configured = False
+_loaded_users: set = set()
 
 
 def _user_key(user_id: str) -> str:
@@ -17,16 +38,110 @@ def _user_key(user_id: str) -> str:
     return key or "default"
 
 
-def add_turn_to_history(user_id: str, user_text: str, assistant_text: str, *, max_pairs: int = 12) -> None:
-    key = _user_key(user_id)
+def set_persistence_path(path: Optional[str]) -> None:
+    """Point history persistence at ``path``; ``None`` turns it off."""
+    global _persist_conn, _persist_path_override, _persist_configured
+    with _persist_lock:
+        if _persist_conn is not None:
+            _persist_conn.close()
+        _persist_conn = None
+        _persist_path_override = path
+        _persist_configured = True
     with _session_history_lock:
+        _loaded_users.clear()
+
+
+def _get_persist_conn() -> Optional[sqlite3.Connection]:
+    """Open the history DB on first use. Caller must hold ``_persist_lock``."""
+    global _persist_conn
+    if _persist_conn is not None:
+        return _persist_conn
+    if _persist_configured:
+        path = _persist_path_override
+    else:
+        from config import MEMORY_SQLITE_PATH, SESSION_PERSIST
+        path = MEMORY_SQLITE_PATH if SESSION_PERSIST else None
+    if not path:
+        return None
+    conn = sqlite3.connect(path, check_same_thread=False)
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA busy_timeout=5000")
+    conn.executescript(_SESSION_TURNS_SQL)
+    conn.commit()
+    _persist_conn = conn
+    return conn
+
+
+def _ensure_loaded(key: str) -> None:
+    """Restore a user's recent turns from disk the first time they're seen.
+
+    Caller must hold ``_session_history_lock``.
+    """
+    if key in _loaded_users:
+        return
+    _loaded_users.add(key)
+    try:
+        from config import SESSION_RESUME_HOURS
+        cutoff = time.time() - SESSION_RESUME_HOURS * 3600.0
+        with _persist_lock:
+            conn = _get_persist_conn()
+            if conn is None:
+                return
+            rows = conn.execute(
+                "SELECT role, text FROM session_turns WHERE user_id=? AND ts>=? ORDER BY id DESC LIMIT ?",
+                (key, cutoff, _RESUME_MAX_LINES),
+            ).fetchall()
+    except Exception as e:
+        print(f"[SESSION] history restore failed: {e}")
+        return
+    if rows:
+        restored = [(str(role), str(text)) for role, text in reversed(rows)]
+        _session_history[key] = restored + _session_history.get(key, [])
+
+
+def _persist_turn(key: str, user_text: str, assistant_text: str) -> None:
+    now = time.time()
+    try:
+        with _persist_lock:
+            conn = _get_persist_conn()
+            if conn is None:
+                return
+            conn.executemany(
+                "INSERT INTO session_turns (user_id, role, text, ts) VALUES (?, ?, ?, ?)",
+                [(key, "USER", user_text, now), (key, "ASSISTANT", assistant_text, now)],
+            )
+            conn.execute(
+                "DELETE FROM session_turns WHERE user_id=? AND id NOT IN "
+                "(SELECT id FROM session_turns WHERE user_id=? ORDER BY id DESC LIMIT ?)",
+                (key, key, _KEEP_ROWS_PER_USER),
+            )
+            conn.commit()
+    except Exception as e:
+        print(f"[SESSION] history persist failed: {e}")
+
+
+def add_turn_to_history(
+    user_id: str,
+    user_text: str,
+    assistant_text: str,
+    *,
+    max_pairs: int = 12,
+    persist: bool = True,
+) -> None:
+    key = _user_key(user_id)
+    user_text = (user_text or "").strip()
+    assistant_text = (assistant_text or "").strip()
+    with _session_history_lock:
+        _ensure_loaded(key)
         history = _session_history.setdefault(key, [])
-        history.append(("USER", (user_text or "").strip()))
-        history.append(("ASSISTANT", (assistant_text or "").strip()))
+        history.append(("USER", user_text))
+        history.append(("ASSISTANT", assistant_text))
 
         max_lines = max_pairs * 2
         if max_lines > 0 and len(history) > max_lines:
             del history[:-max_lines]
+    if persist:
+        _persist_turn(key, user_text, assistant_text)
 
 
 def get_recent_turns(user_id: str, max_pairs: int = 8) -> List[Tuple[str, str]]:
@@ -39,6 +154,7 @@ def get_recent_turns(user_id: str, max_pairs: int = 8) -> List[Tuple[str, str]]:
     key = _user_key(user_id)
     pairs: List[Tuple[str, str]] = []
     with _session_history_lock:
+        _ensure_loaded(key)
         history = _session_history.get(key, [])
         pending_user: str = ""
         for role, txt in history:
@@ -53,6 +169,7 @@ def get_recent_turns(user_id: str, max_pairs: int = 8) -> List[Tuple[str, str]]:
 def render_history_block(user_id: str, max_lines: int = 48) -> str:
     key = _user_key(user_id)
     with _session_history_lock:
+        _ensure_loaded(key)
         history = _session_history.get(key, [])
         if not history:
             return ""

@@ -38,6 +38,7 @@ from runtime.tool_dispatch import (
     tool_restricted_message as _tool_restricted_message,
 )
 from runtime.summarizers import (
+    summarize_vision_for_reply as _summarize_vision_for_reply,
     summarize_web_results_with_brain as _summarize_web_results_with_brain,
 )
 
@@ -46,6 +47,7 @@ try:
 except Exception:
     RAG_ENABLED = False
 
+from ._natural_tool import SPOKEN_FILE_MAX_CHARS, friendly_tool_error
 from ._types import TurnResult
 
 
@@ -132,6 +134,7 @@ def try_pending_tool_call(
     call_local: CallFn,
     call_openai: CallFn,
     add_turn_to_history: AddTurnFn,
+    spoken: bool = False,
 ) -> Optional[TurnResult]:
     """Handle a pending ``pending_tool_call`` yes/no turn."""
     if state.pending_tool_call is None:
@@ -191,7 +194,12 @@ def try_pending_tool_call(
             content = data.get("content", "") if isinstance(data, dict) else ""
             path = data.get("path", "") if isinstance(data, dict) else ""
             over_limit = bool(data.get("over_limit")) if isinstance(data, dict) else False
-            if call.name == "read_file_full" or not over_limit:
+            if call.name == "read_file" and spoken and len(content) > SPOKEN_FILE_MAX_CHARS:
+                summary = summarize_file_contents(
+                    path, content, call_local=call_local, call_openai=call_openai
+                )
+                reply = f"Here's the gist of {path}: {summary}"
+            elif call.name == "read_file_full" or not over_limit:
                 reply = f"Here is {path}:\n{content}" if content else f"I couldn't read {path}."
             else:
                 summary = summarize_file_contents(
@@ -224,7 +232,12 @@ def try_pending_tool_call(
                 call_openai=call_openai,
             )
         elif res.success and call.name in {"analyze_screenshot", "analyze_image"}:
-            reply = res.summary or (res.data or {}).get("analysis", "") or "Analysis complete."
+            reply = _summarize_vision_for_reply(
+                question=str(call.args.get("question") or ""),
+                analysis=(res.data or {}).get("analysis", "") or res.summary,
+                call_local=call_local,
+                call_openai=call_openai,
+            )
         elif res.success and call.name == "generate_image":
             data = res.data or {}
             path = data.get("path", "") if isinstance(data, dict) else ""
@@ -232,7 +245,7 @@ def try_pending_tool_call(
         elif res.success:
             reply = "Done."
         else:
-            reply = f"Tool failed: {res.error or 'unknown_error'}"
+            reply = friendly_tool_error(call.name, res.error)
 
         add_turn_to_history(text, reply)
         print("\n[TOOLS] natural_tool_confirmed")

@@ -72,6 +72,14 @@ def is_source_request(text: str) -> bool:
     )
 
 
+def is_search_followup(text: str) -> bool:
+    """"Where'd you get that?" / "open the second result" — answered from the last search."""
+    if is_source_request(text):
+        return True
+    parsed = parse_natural_tool_request(text)
+    return bool(parsed and parsed.get("name") == "open_search_result")
+
+
 def format_last_search_sources(query: str, results: List[Dict[str, Any]]) -> str:
     if not results:
         return "I don't have any recent web results. Ask me to search the web first."
@@ -332,7 +340,8 @@ def format_tool_preview(name: str, args: Dict[str, Any]) -> str:
     if name == "write_file":
         path = str(args.get("path", ""))
         content = str(args.get("content", ""))[:80]
-        return f"{name} {path} with content: {content}"
+        verb = "add to" if args.get("append") else "write"
+        return f"{verb} {path} with: {content}" if content else f"{verb} {path}"
     if name == "delete_file":
         return f"delete {args.get('path', '')}"
     if name == "open_url":

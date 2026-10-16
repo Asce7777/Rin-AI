@@ -9,13 +9,60 @@ drift apart (audit Tier-2 #9).
 """
 from __future__ import annotations
 
+import io
 import threading
 import time
 from pathlib import Path
-from typing import Optional, Union, TYPE_CHECKING
+from typing import Any, Dict, List, Optional, Union, TYPE_CHECKING
 
 if TYPE_CHECKING:
     from runtime.conversation_manager import EmotionalTone
+
+
+# Idle synthesizers per SpeechConfig. A synthesizer keeps its websocket open,
+# so reusing one skips the TLS + auth handshake that a fresh per-sentence
+# synthesizer paid (~0.15-0.25 s each). Concurrent callers each take their own.
+_POOL_LOCK = threading.Lock()
+_IDLE_SYNTHS: Dict[Any, List[Any]] = {}
+
+
+def _acquire_synthesizer(speech_config) -> Any:
+    with _POOL_LOCK:
+        idle = _IDLE_SYNTHS.get(speech_config)
+        if idle:
+            return idle.pop()
+    import azure.cognitiveservices.speech as speechsdk
+    return speechsdk.SpeechSynthesizer(speech_config=speech_config, audio_config=None)
+
+
+def _release_synthesizer(speech_config, synth: Any) -> None:
+    with _POOL_LOCK:
+        _IDLE_SYNTHS.setdefault(speech_config, []).append(synth)
+
+
+def prewarm_synthesizer(speech_config) -> None:
+    """Open a pooled synthesizer's connection so the first reply doesn't pay for it."""
+    import azure.cognitiveservices.speech as speechsdk
+
+    synth = _acquire_synthesizer(speech_config)
+    try:
+        speechsdk.Connection.from_speech_synthesizer(synth).open(True)
+    except Exception as e:
+        print(f"[TTS] connection prewarm skipped: {e}")
+    _release_synthesizer(speech_config, synth)
+
+
+def _write_trimmed_wav(audio_data: bytes, out_path: Path) -> None:
+    """Write Azure's RIFF bytes to ``out_path`` minus the padded silence."""
+    try:
+        import soundfile as sf
+        from audio.trim import sentence_pause_s, trim_silence
+
+        samples, rate = sf.read(io.BytesIO(audio_data), dtype="float32")
+        sf.write(str(out_path), trim_silence(samples, rate, pause_s=sentence_pause_s()), rate, subtype="PCM_16")
+    except Exception as e:
+        print(f"[TTS] silence trim skipped: {e}")
+        out_path.write_bytes(audio_data)
 
 
 def resolve_tone(tone: Optional[Union[str, "EmotionalTone"]]) -> Optional["EmotionalTone"]:
@@ -49,8 +96,9 @@ def synthesize_to_wav_file(
     logged so key/region/network problems aren't silent).
     """
     import azure.cognitiveservices.speech as speechsdk
+    from runtime.speech_effects import clean_for_speech
 
-    text = (text or "").strip()
+    text = clean_for_speech((text or "").strip())
     if not text:
         return None
 
@@ -58,11 +106,7 @@ def synthesize_to_wav_file(
     filename = f"tts_{int(time.time() * 1000)}_{threading.current_thread().ident}.wav"
     out_path = out_dir / filename
 
-    audio_config = speechsdk.audio.AudioOutputConfig(filename=str(out_path))
-    synth = speechsdk.SpeechSynthesizer(
-        speech_config=speech_config,
-        audio_config=audio_config,
-    )
+    synth = _acquire_synthesizer(speech_config)
 
     resolved = resolve_tone(tone)
     result = None
@@ -93,5 +137,8 @@ def synthesize_to_wav_file(
                 print("[TTS] synthesis canceled (no details)")
         else:
             print(f"[TTS] synthesis failed: {result.reason}")
+        # Not returned to the pool: its connection may be the thing that broke.
         return None
+    _release_synthesizer(speech_config, synth)
+    _write_trimmed_wav(result.audio_data, out_path)
     return str(out_path)

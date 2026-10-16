@@ -15,37 +15,151 @@ import os
 import queue
 import threading
 import time
-from typing import Optional
+from collections import deque
+from typing import Deque, Optional, Tuple
 
+import numpy as np
 import sounddevice as sd
 import soundfile as sf
+
+from audio.reactions import is_reaction_clip
+from audio.trim import sentence_pause_s, trim_silence
 
 SENTINEL_DONE = "DONE"
 SENTINEL_CANCEL = "CANCEL"
 
+# Clips are written in slices this long so a barge-in can cut playback mid-clip.
+_WRITE_SLICE_S = 0.05
+
+
+class PlaybackMeter:
+    """Recent playback loudness, so barge-in can tell her voice from the user's.
+
+    The mic hears the speakers. Comparing mic energy to this reference is what
+    stops her from interrupting herself. Values are linear RMS of the float
+    samples actually written to the device (0..~1).
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._samples: Deque[Tuple[float, float]] = deque(maxlen=80)
+        self.active = False
+
+    def note(self, rms: float) -> None:
+        with self._lock:
+            self._samples.append((time.monotonic(), float(rms)))
+            self.active = True
+
+    def stop(self) -> None:
+        with self._lock:
+            self.active = False
+            self._samples.clear()
+
+    def recent(self, *, delay_s: float = 0.10, window_s: float = 0.25) -> float:
+        """Median playback RMS from a short window slightly in the past.
+
+        The delay lines the reference up with speaker-to-mic latency.
+        """
+        now = time.monotonic()
+        lo = now - delay_s - window_s
+        hi = now - delay_s
+        with self._lock:
+            if not self.active:
+                return 0.0
+            vals = [rms for t, rms in self._samples if lo <= t <= hi]
+        if not vals:
+            return 0.0
+        return float(np.median(vals))
+
+
+playback_meter = PlaybackMeter()
+
+
+def _slice_rms(samples: np.ndarray) -> float:
+    audio = np.asarray(samples, dtype=np.float32)
+    if audio.size == 0:
+        return 0.0
+    return float(np.sqrt(np.mean(np.square(audio))))
+
+
+class _ClipPlayer:
+    """Plays clips back-to-back on one output stream.
+
+    Opening a device per clip (``sd.play``) put a fresh output-latency gap in
+    front of every sentence; one stream per reply plays them seamlessly.
+    """
+
+    def __init__(self) -> None:
+        self._stream: Optional[sd.OutputStream] = None
+        self._format: Tuple[int, int] = (0, 0)
+
+    def play(self, samples: np.ndarray, sample_rate: int, cancel_event: Optional[threading.Event]) -> bool:
+        """Queue ``samples`` (frames x channels) for playback; False if cancelled."""
+        fmt = (sample_rate, samples.shape[1])
+        if self._stream is None or fmt != self._format:
+            self.finish()
+            self._stream = sd.OutputStream(samplerate=sample_rate, channels=samples.shape[1], dtype="float32")
+            self._stream.start()
+            self._format = fmt
+        step = max(1, int(sample_rate * _WRITE_SLICE_S))
+        for i in range(0, len(samples), step):
+            if cancel_event is not None and cancel_event.is_set():
+                self.abort()
+                return False
+            chunk = samples[i:i + step]
+            try:
+                playback_meter.note(_slice_rms(chunk))
+            except Exception:
+                pass
+            self._stream.write(chunk)
+        return True
+
+    def finish(self) -> None:
+        """Let buffered audio play out, then close the device."""
+        self._close(drain=True)
+
+    def abort(self) -> None:
+        """Drop buffered audio immediately (barge-in)."""
+        self._close(drain=False)
+
+    def _close(self, *, drain: bool) -> None:
+        stream, self._stream = self._stream, None
+        if stream is None:
+            return
+        try:
+            if drain:
+                stream.stop()
+            else:
+                stream.abort()
+            stream.close()
+        except Exception as e:
+            print(f"[PLAYBACK] stream close error: {e}")
+
+
+def _load_clip(path: str) -> Optional[Tuple[np.ndarray, int]]:
+    try:
+        samples, sample_rate = sf.read(path, dtype="float32", always_2d=True)
+    except Exception as e:
+        print(f"[PLAYBACK] failed to read {path}: {e}")
+        return None
+    # TTS clips are trimmed at synthesis; this catches cached reaction clips.
+    return trim_silence(samples, sample_rate, pause_s=sentence_pause_s()), sample_rate
+
 
 def play_wav(path: str, cancel_event: Optional[threading.Event] = None) -> None:
     """Play a single WAV file through the default speaker, interruptible."""
-    try:
-        data, samplerate = sf.read(path, dtype="float32")
-    except Exception as e:
-        print(f"[PLAYBACK] failed to read {path}: {e}")
+    clip = _load_clip(path)
+    if clip is None:
         return
-
+    player = _ClipPlayer()
     try:
-        sd.play(data, samplerate)
-        duration = len(data) / samplerate
-        poll_interval = 0.05
-        elapsed = 0.0
-        while elapsed < duration + 0.5:
-            if cancel_event and cancel_event.is_set():
-                sd.stop()
-                return
-            time.sleep(poll_interval)
-            elapsed += poll_interval
-        sd.wait()
+        if player.play(*clip, cancel_event):
+            player.finish()
     except Exception as e:
+        player.abort()
         print(f"[PLAYBACK] error playing {path}: {e}")
+    finally:
+        playback_meter.stop()
 
 
 def playback_worker(
@@ -63,32 +177,46 @@ def playback_worker(
         cancel_event: Set to interrupt playback and drain the queue.
         cleanup: If True, delete WAV files after playing them.
     """
-    while True:
-        try:
-            path = audio_queue.get(timeout=0.2)
-        except queue.Empty:
-            if cancel_event.is_set():
-                break
-            continue
-
-        if path == SENTINEL_DONE:
-            break
-
-        if path == SENTINEL_CANCEL or cancel_event.is_set():
-            _drain_and_cleanup(audio_queue, cleanup)
-            break
-
-        play_wav(path, cancel_event=cancel_event)
-
-        if cleanup:
+    player = _ClipPlayer()
+    try:
+        while True:
             try:
-                os.remove(path)
-            except Exception:
-                pass
+                path = audio_queue.get(timeout=0.2)
+            except queue.Empty:
+                if cancel_event.is_set():
+                    break
+                continue
 
+            if path == SENTINEL_DONE:
+                break
+
+            if path == SENTINEL_CANCEL or cancel_event.is_set():
+                _drain_and_cleanup(audio_queue, cleanup)
+                break
+
+            clip = _load_clip(path)
+            if clip is not None:
+                try:
+                    player.play(*clip, cancel_event)
+                except Exception as e:
+                    player.abort()
+                    print(f"[PLAYBACK] error playing {path}: {e}")
+
+            if cleanup and not is_reaction_clip(path):
+                try:
+                    os.remove(path)
+                except Exception:
+                    pass
+
+            if cancel_event.is_set():
+                _drain_and_cleanup(audio_queue, cleanup)
+                break
+    finally:
+        playback_meter.stop()
         if cancel_event.is_set():
-            _drain_and_cleanup(audio_queue, cleanup)
-            break
+            player.abort()
+        else:
+            player.finish()
 
 
 def start_playback_worker(
@@ -117,7 +245,12 @@ def _drain_and_cleanup(q: queue.Queue, cleanup: bool) -> None:
             path = q.get_nowait()
         except queue.Empty:
             break
-        if cleanup and path not in (SENTINEL_DONE, SENTINEL_CANCEL) and isinstance(path, str):
+        if (
+            cleanup
+            and path not in (SENTINEL_DONE, SENTINEL_CANCEL)
+            and isinstance(path, str)
+            and not is_reaction_clip(path)
+        ):
             try:
                 os.remove(path)
             except Exception:

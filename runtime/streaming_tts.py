@@ -70,9 +70,9 @@ class StreamingSentenceCallback:
         cb.finish()  # wait for remaining synthesis to complete
     """
 
-    # How many TTS requests can be in-flight concurrently.  2 is enough to
-    # keep the pipeline saturated without overloading Azure's endpoint.
-    PREFETCH_WORKERS: int = 2
+    # One extra in-flight synth so a short clip finishing early still has
+    # the next WAV ready. Azure handles 3 concurrent requests easily.
+    PREFETCH_WORKERS: int = 3
 
     def __init__(
         self,
@@ -114,6 +114,19 @@ class StreamingSentenceCallback:
         spoken = _ACTION_RE.sub("", sentence).strip()
         if not spoken:
             return
+        # The model likes to hand the turn back with "what's on your mind?".
+        # Drop that when the reply already said something — a lone closer is
+        # kept, because saying nothing is worse.
+        try:
+            from runtime.conversation_manager import is_stock_closer, strip_trailing_stock_closer
+            spoken = strip_trailing_stock_closer(spoken)
+            if spoken and is_stock_closer(spoken) and self._sentence_count > 0:
+                print("[SPEECH] dropped stock closer")
+                return
+        except Exception:
+            pass
+        if not spoken:
+            return
         self._sentence_count += 1
         self.sentences.append(spoken)
 
@@ -132,38 +145,39 @@ class StreamingSentenceCallback:
         Playback ordering is preserved: we submit up to PREFETCH_WORKERS
         concurrent TTS calls, but always collect and enqueue results in
         the original sentence order via a list of futures."""
-        from concurrent.futures import ThreadPoolExecutor, Future
+        from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 
         sentence_idx = 0
         pending_futures: List[Future] = []
 
+        def _enqueue_result(f: Future) -> None:
+            if self._cancel():
+                return
+            try:
+                wav_path = f.result()
+                if wav_path and not self._cancel():
+                    self._audio_queue.put(wav_path)
+            except Exception as e:
+                print(f"[STREAM] synthesis error: {e}")
+
         def _drain_ready_futures() -> None:
-            """Pop completed futures from the front of the list and enqueue
-            their WAV paths for playback, preserving sentence order."""
-            while pending_futures:
-                f = pending_futures[0]
-                if not f.done():
-                    break
-                pending_futures.pop(0)
-                if self._cancel():
-                    continue
-                try:
-                    wav_path = f.result()
-                    if wav_path and not self._cancel():
-                        self._audio_queue.put(wav_path)
-                except Exception as e:
-                    print(f"[STREAM] synthesis error: {e}")
+            """Pop completed futures from the front and enqueue their WAVs."""
+            while pending_futures and pending_futures[0].done():
+                _enqueue_result(pending_futures.pop(0))
 
         with ThreadPoolExecutor(max_workers=self.PREFETCH_WORKERS) as pool:
             while True:
-                # Drain any already-completed futures while waiting for work
                 _drain_ready_futures()
 
                 try:
-                    item = self._synth_queue.get(timeout=0.1)
+                    item = self._synth_queue.get(timeout=0.05)
                 except queue.Empty:
                     if self._cancel():
                         break
+                    # Wake as soon as the next clip is ready instead of
+                    # sitting on the 50 ms poll while playback runs dry.
+                    if pending_futures:
+                        wait([pending_futures[0]], timeout=0.05)
                     continue
 
                 if item is _SYNTH_SENTINEL:

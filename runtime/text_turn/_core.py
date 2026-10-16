@@ -26,8 +26,10 @@ import threading
 import time
 
 from config import (
+    AGENT_MAX_STEPS,
     LOCAL_MODEL_NAME,
     MEMORY_ENABLED,
+    NATIVE_TOOLS_ENABLED,
     OPENAI_CHAT_MODEL,
     OWNER_CANONICAL_ID,
     RAG_ENABLED,
@@ -43,6 +45,7 @@ from contracts import (
     Transcript,
     new_trace_id,
 )
+from brains.expert import describe_expert_config
 from brains.orchestrator import BrainKnobs, run_brain
 from memory import MemoryStore
 from tools import ToolExecutor
@@ -50,12 +53,8 @@ from voice import VoiceProfileStore, VoiceRecognizer
 
 from runtime.session import (
     add_turn_to_history as _add_turn_to_history,
-    get_session_summary as _get_session_summary,
-    release_summary_update_lock as _release_summary_update_lock,
     render_history_block as _render_history_block,
     render_summary_block as _render_summary_block,
-    set_session_summary as _set_session_summary,
-    try_acquire_summary_update_lock as _try_acquire_summary_update_lock,
 )
 from runtime.session_log import log_session_turn
 from runtime.text_utils import (
@@ -64,8 +63,10 @@ from runtime.text_utils import (
     sanitize_model_reply as _sanitize_model_reply,
     stt_mode_label as _stt_mode_label,
 )
+from runtime.tool_dispatch import is_search_followup as _is_search_followup
 
 from ._actions_dispatch import dispatch_nlu_actions
+from ._agent import run_native_turn
 from ._natural_tool import try_natural_tool
 from ._pending import (
     summarize_file_contents as _summarize_file_contents_impl,
@@ -79,6 +80,7 @@ from ._post_brain import (
     schedule_memory_write_async,
     schedule_session_summary_async,
 )
+from ._stream_gate import ToolActionStreamGate
 from ._types import ParsedActions, TurnResult
 
 
@@ -159,7 +161,12 @@ def runtime_context(state: RuntimeState) -> str:
     """
     stt_label = _stt_mode_label(state.stt_mode)
 
-    if state.chat_mode == "auto":
+    if state.chat_mode == "auto" and NATIVE_TOOLS_ENABLED:
+        expert = describe_expert_config()
+        chat_mode_desc = f"auto (local Ollama {LOCAL_MODEL_NAME}" + (
+            f"; hard questions go to ask_expert: {expert})" if expert else ")"
+        )
+    elif state.chat_mode == "auto":
         chat_mode_desc = "auto (local for simple, cloud for complex)"
     elif state.chat_mode == "local":
         chat_mode_desc = f"local (Ollama {LOCAL_MODEL_NAME})"
@@ -345,8 +352,13 @@ def process_text_turn(
     nlu_parse_fn: Optional[Callable[..., Any]] = None,
     nlu_result: Optional[Any] = None,
     on_sentence: Optional[Callable[[str], None]] = None,
+    chat_callers: Optional[Any] = None,
 ) -> TurnResult:
     """Run one full text-turn through the assistant pipeline.
+
+    With ``chat_callers`` (``brains.chat.ChatCallers``) the chat step uses
+    multi-turn messages and native tool calling (``_agent.py``); without it,
+    the legacy single-prompt ``ACTION:TOOL`` protocol runs.
 
     Order of operations:
 
@@ -370,7 +382,11 @@ def process_text_turn(
     # Per-user history/summary helpers — closed over ``state.user_id`` so
     # the submodules can call them without taking a ``user_id`` arg each time.
     def add_turn_to_history(user_text: str, assistant_text: str, *, max_pairs: int = 12) -> None:
-        _add_turn_to_history(state.user_id, user_text, assistant_text, max_pairs=max_pairs)
+        _add_turn_to_history(
+            state.user_id, user_text, assistant_text,
+            max_pairs=max_pairs,
+            persist=bool(getattr(state, "memory_write_enabled", True)),
+        )
 
     def render_history_block(max_lines: int = 24) -> str:
         # Shrunk from 48 → 24 lines (12 → 6 turn pairs in the prompt) to
@@ -382,18 +398,6 @@ def process_text_turn(
 
     def render_summary_block() -> str:
         return _render_summary_block(state.user_id)
-
-    def get_session_summary() -> str:
-        return _get_session_summary(state.user_id)
-
-    def set_session_summary(value: str) -> None:
-        _set_session_summary(state.user_id, value)
-
-    def try_acquire_summary_update_lock() -> bool:
-        return _try_acquire_summary_update_lock(state.user_id)
-
-    def release_summary_update_lock() -> None:
-        _release_summary_update_lock(state.user_id)
 
     def _summarize_file_contents(path: str, content: str) -> str:
         return _summarize_file_contents_impl(
@@ -436,6 +440,7 @@ def process_text_turn(
         call_local=call_local,
         call_openai=call_openai,
         add_turn_to_history=add_turn_to_history,
+        spoken=on_sentence is not None,
     )
     if _pending_result is not None:
         return _pending_result
@@ -508,20 +513,26 @@ def process_text_turn(
     brain_action_request = has_control and (not has_text_for_brain)
 
     # Step 4: Natural-language tool dispatch (delegated to _natural_tool.py).
-    natural_result = try_natural_tool(
-        text=text,
-        text_for_brain=text_for_brain,
-        trace_id=trace_id,
-        state=state,
-        nlu=nlu,
-        tool_executor=tool_executor,
-        voice_store=voice_store,
-        allow_tools_for_user=allow_tools_for_user,
-        call_local=call_local,
-        call_openai=call_openai,
-        add_turn_to_history=add_turn_to_history,
-        summarize_file_contents=_summarize_file_contents,
-    )
+    # With native tool calling the model picks tools itself; only follow-ups
+    # on the last web search ("open the second result") stay on the regex path.
+    native = chat_callers is not None
+    natural_result = None
+    if not native or (state.last_web_search_results and _is_search_followup(text_for_brain)):
+        natural_result = try_natural_tool(
+            text=text,
+            text_for_brain=text_for_brain,
+            trace_id=trace_id,
+            state=state,
+            nlu=nlu,
+            tool_executor=tool_executor,
+            voice_store=voice_store,
+            allow_tools_for_user=allow_tools_for_user,
+            call_local=call_local,
+            call_openai=call_openai,
+            add_turn_to_history=add_turn_to_history,
+            summarize_file_contents=_summarize_file_contents,
+            spoken=on_sentence is not None,
+        )
     if natural_result is not None:
         # Surface the spoken reply in the terminal so the printed transcript
         # matches what the user actually hears. Without this the natural-tool
@@ -594,38 +605,59 @@ def process_text_turn(
         + anti_repeat_note(state.user_id, text_for_brain),
         render_history_block=render_history_block,
         render_summary_block=render_summary_block,
+        include_history=not native,
     )
 
     # Step 7: Run brain.
-    callers = (call_local, call_openai, call_local_stream, call_openai_stream)
-    draft = run_brain(
-        transcript,
-        intent_result,
-        knobs=brain_knobs,
-        state=state,
-        runtime_context=full_context,
-        callers=callers,
-        on_sentence=on_sentence,
-    )
-    print(f"[ROUTER_DECISION] {draft.meta.get('decision')}")
+    stream_gate = ToolActionStreamGate(on_sentence) if on_sentence else None
+    if native:
+        draft, tool_cleaned = run_native_turn(
+            chat_callers=chat_callers,
+            transcript=transcript,
+            intent_result=intent_result,
+            brain_knobs=brain_knobs,
+            state=state,
+            context=full_context,
+            text_for_brain=text_for_brain,
+            trace_id=trace_id,
+            tool_executor=tool_executor,
+            allow_tools=bool(tool_executor) and allow_tools_for_user(state.user_id),
+            on_sentence=stream_gate,
+            speak=stream_gate.followup if stream_gate else None,
+            actions_executed=actions_executed,
+            max_steps=AGENT_MAX_STEPS,
+        )
+        print(f"[ROUTER_DECISION] {draft.meta.get('decision')}")
+    else:
+        callers = (call_local, call_openai, call_local_stream, call_openai_stream)
+        draft = run_brain(
+            transcript,
+            intent_result,
+            knobs=brain_knobs,
+            state=state,
+            runtime_context=full_context,
+            callers=callers,
+            on_sentence=stream_gate,
+        )
+        print(f"[ROUTER_DECISION] {draft.meta.get('decision')}")
 
-    # ... possibly re-run with tool results.
-    draft, tool_cleaned = handle_brain_tool_calls(
-        draft=draft,
-        transcript=transcript,
-        intent_result=intent_result,
-        state=state,
-        text_for_brain=text_for_brain,
-        trace_id=trace_id,
-        full_context=full_context,
-        brain_knobs=brain_knobs,
-        callers=callers,
-        on_sentence=on_sentence,
-        tool_executor=tool_executor,
-        actions_executed=actions_executed,
-        allow_tools_for_user=allow_tools_for_user,
-        run_brain_fn=run_brain,
-    )
+        # ... possibly re-run with tool results.
+        draft, tool_cleaned = handle_brain_tool_calls(
+            draft=draft,
+            transcript=transcript,
+            intent_result=intent_result,
+            state=state,
+            text_for_brain=text_for_brain,
+            trace_id=trace_id,
+            full_context=full_context,
+            brain_knobs=brain_knobs,
+            callers=callers,
+            on_sentence=stream_gate.followup if stream_gate else None,
+            tool_executor=tool_executor,
+            actions_executed=actions_executed,
+            allow_tools_for_user=allow_tools_for_user,
+            run_brain_fn=run_brain,
+        )
 
     # Sanitize and assemble the spoken reply.
     parsed = parse_actions(tool_cleaned)
@@ -676,10 +708,27 @@ def process_text_turn(
                     "or 'open <site>'."
                 )
 
+    # Drop a trailing "what's on your mind?" so it doesn't get stored and
+    # taught back to her. Streaming TTS already skips speaking it.
+    try:
+        from runtime.conversation_manager import strip_trailing_stock_closer
+        _stripped = strip_trailing_stock_closer(reply)
+        if _stripped:
+            reply = _stripped
+    except Exception:
+        pass
+
+    # A tool call was started but nothing ran afterwards (blocked, disabled,
+    # unparseable): speak whatever part of the final reply was held back.
+    if stream_gate is not None and stream_gate.held_back and not stream_gate.followup_spoke:
+        unspoken = stream_gate.remainder_of(reply)
+        if unspoken:
+            stream_gate.followup(unspoken)
+
     if allow_memory_this_turn:
         add_turn_to_history(text, reply)
 
-    # Step 8: Background: session summary + auto-memory write.
+    # Step 8: Queue the session summary + auto-memory write for idle time.
     schedule_session_summary_async(
         state=state,
         mem_store=mem_store,
@@ -689,12 +738,8 @@ def process_text_turn(
         draft_source=draft.source,
         call_local=call_local,
         call_openai=call_openai,
-        render_history_block=render_history_block,
-        get_session_summary=get_session_summary,
-        set_session_summary=set_session_summary,
-        try_acquire_summary_update_lock=try_acquire_summary_update_lock,
-        release_summary_update_lock=release_summary_update_lock,
         allow_memory_this_turn=allow_memory_this_turn,
+        turn_id=trace_id or "",
     )
 
     # Carry second-pass actions through to actions_executed for the log.
@@ -772,6 +817,7 @@ def process_text_turn(
         actions_executed=actions_executed,
         pending_before_turn=pending_before_turn,
         allow_memory_this_turn=allow_memory_this_turn,
+        turn_id=trace_id or "",
     )
 
     _emit_turn_timing("full")
