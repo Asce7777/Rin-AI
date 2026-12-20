@@ -1,21 +1,25 @@
 """Streaming guard for tool turns.
 
-The model writes ``ACTION:TOOL ...`` and usually follows it with a "done!"
+The model writes ``ACTION:...`` and often follows it with a "done!"
 line in the same response — before the tool has actually run. Streaming that
 line to TTS made Rin announce success up front and then speak the real result
 again after the tool finished.
 """
 from __future__ import annotations
 
+import re
 from typing import Callable, List
 
 # Legacy text protocol, and raw Qwen tool-call markup if the server ever
 # leaves it in the content instead of parsing it.
-_TOOL_MARKERS = ("ACTION:TOOL", "<TOOL_CALL>")
+_TOOL_MARKERS = ("ACTION:", "<TOOL_CALL>")
+# The marker as a word of its own: "Satisfaction:" and "My reaction:" are ordinary speech,
+# and used to be cut off mid-word with the rest of the reply held until the end.
+_TOOL_MARKER_RE = re.compile(r"(?<![A-Za-z])ACTION:|<TOOL_CALL>", re.IGNORECASE)
 
 
 class ToolActionStreamGate:
-    """Forward streamed sentences until an ``ACTION:TOOL`` line starts.
+    """Forward streamed sentences until an ``ACTION:`` line starts.
 
     Text after that point is held back; the tool result or follow-up brain
     pass is spoken through :meth:`followup` instead.
@@ -30,8 +34,8 @@ class ToolActionStreamGate:
     def __call__(self, sentence: str) -> None:
         if self.held_back:
             return
-        upper = sentence.upper()
-        idx = min((i for i in (upper.find(m) for m in _TOOL_MARKERS) if i >= 0), default=-1)
+        found = _TOOL_MARKER_RE.search(sentence)
+        idx = found.start() if found else -1
         if idx >= 0:
             self.held_back = True
             sentence = sentence[:idx]

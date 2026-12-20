@@ -110,17 +110,21 @@ class TestStepCapturePhrase:
 
     def test_final_phrase_finalizes_with_average(self):
         pending = start_capture(name="Alice", max_phrases=2)
+        first = np.zeros(192, dtype=np.float32)
+        first[0] = 10.0
+        second = np.zeros(192, dtype=np.float32)
+        second[:2] = 1.0
         # Step 1
         step_capture_phrase(
             pending,
-            embedding=self._emb(0.0),
+            embedding=first,
             audio_seconds=3.0,
             min_seconds=2.0,
         )
         # Step 2 — should finalize.
         result = step_capture_phrase(
             pending,
-            embedding=self._emb(1.0),
+            embedding=second,
             audio_seconds=3.0,
             min_seconds=2.0,
         )
@@ -128,8 +132,9 @@ class TestStepCapturePhrase:
         assert result.pending is None
         assert result.avg_embedding is not None
         assert result.avg_embedding.shape == (192,)
-        # Average of 0.0 and 1.0 should be 0.5 across all dims.
-        assert np.allclose(result.avg_embedding, 0.5)
+        # Loud/large-norm samples must not dominate the speaker centroid.
+        assert np.allclose(result.avg_embedding[:2], [0.9238795, 0.3826834])
+        assert np.allclose(result.avg_embedding[2:], 0.0)
 
     def test_finalizes_in_one_step_when_max_phrases_is_one(self):
         pending = start_capture(name="Alice", max_phrases=1)
@@ -141,4 +146,30 @@ class TestStepCapturePhrase:
         )
         assert result.finalized is True
         assert result.pending is None
-        assert np.allclose(result.avg_embedding, 0.7)
+        assert np.allclose(result.avg_embedding, 1.0 / np.sqrt(192))
+
+    @pytest.mark.parametrize("embedding", [np.zeros(192), np.full(192, np.nan), np.ones((2, 192))])
+    def test_invalid_voiceprint_does_not_consume_a_phrase(self, embedding):
+        pending = start_capture(name="Alice", max_phrases=2)
+        result = step_capture_phrase(pending, embedding=embedding, audio_seconds=3.0, min_seconds=2.0)
+        assert not result.finalized
+        assert pending["remaining"] == 2
+        assert pending["embeddings"] == []
+
+    def test_different_speaker_sample_retries_without_contaminating_enrollment(self):
+        first = np.array([1.0, 0.0], dtype=np.float32)
+        second = np.array([0.0, 1.0], dtype=np.float32)
+        pending = start_capture(name="Alice", max_phrases=2)
+        step_capture_phrase(pending, embedding=first, audio_seconds=3.0, min_seconds=2.0)
+        result = step_capture_phrase(pending, embedding=second, audio_seconds=3.0, min_seconds=2.0)
+        assert not result.finalized
+        assert "different" in result.reply
+        assert pending["remaining"] == 1
+        assert len(pending["embeddings"]) == 1
+
+    def test_backend_change_during_enrollment_requires_restart(self):
+        pending = start_capture(name="Alice", max_phrases=2, initial_embeddings=[np.ones(192)])
+        result = step_capture_phrase(pending, embedding=np.ones(256), audio_seconds=3.0, min_seconds=2.0)
+        assert not result.finalized
+        assert result.pending is None
+        assert "restart" in result.reply

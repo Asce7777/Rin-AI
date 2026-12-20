@@ -22,6 +22,8 @@ from config import (
     DEFAULT_STT_MODE,
     IDENTITY_MAP_PATH,
     MEMORY_SQLITE_PATH,
+    MEMORY_READ_ENABLED,
+    MEMORY_WRITE_ENABLED,
 )
 from contracts import RuntimeState
 from runtime.identity import IdentityMap
@@ -48,8 +50,8 @@ def get_state_for_canonical(canonical_id: str) -> RuntimeState:
             user_id=canonical_id,
             stt_mode=DEFAULT_STT_MODE,
             chat_mode=DEFAULT_CHAT_MODE,
-            memory_write_enabled=True,
-            memory_read_enabled=True,
+            memory_write_enabled=MEMORY_WRITE_ENABLED,
+            memory_read_enabled=MEMORY_READ_ENABLED,
         )
         _states[canonical_id] = state
     return state

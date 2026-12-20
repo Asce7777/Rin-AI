@@ -7,6 +7,7 @@ and optional LLM fallback classification.
 from __future__ import annotations
 
 import re
+import json
 import urllib.parse
 from typing import Any, Dict, List, Optional
 
@@ -27,7 +28,9 @@ def is_common_tld(url: str) -> bool:
         parsed = urllib.parse.urlparse(url)
     except Exception:
         return False
-    host = (parsed.netloc or "").lower()
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme not in {"http", "https"} or parsed.username or parsed.password:
+        return False
     if not host:
         return False
     tld = host.rsplit(".", 1)[-1]
@@ -62,14 +65,20 @@ def looks_like_internet_request(text: str) -> bool:
     return bool(re.search(r"\b(open|launch|go to|website|web|internet|search|google|youtube|weather)\b", s))
 
 
+# Asking where an answer came from. The bare word "source" is not enough: "is Blender open
+# source?" and "a good source of protein" are ordinary questions.
+_SOURCE_REQUEST_RE = re.compile(
+    r"\byour\s+sources?\b"
+    r"|\b(?:what|which)(?:'s|\s+(?:is|was|are|were))\s+(?:the|your)\s+sources?\s*(?:$|[?.!]|(?:for|of|on)\s+(?:that|this|it|those)\b)"
+    r"|\bsources?\s+(?:for|of|on)\s+(?:that|this|it|those)\b"
+    r"|\bwhere\s+(?:did|do)\s+you\s+(?:get|find|hear|read|see)\b"
+    r"|\b(?:which|what)\s+(?:specific\s+)?(?:site|website|page)s?\s+(?:did|was|were|is|are)\b"
+    r"|^(?:(?:your\s+)?sources?(?:\s+please)?|cite\s+(?:that|it|your\s+sources?))[?.!]*$")
+
+
 def is_source_request(text: str) -> bool:
     s = normalize_text(text or "").lower()
-    return bool(
-        re.search(
-            r"\b(source|sources|where did you get|where did you find|specific site|which site|what site)\b",
-            s,
-        )
-    )
+    return bool(_SOURCE_REQUEST_RE.search(s))
 
 
 def is_search_followup(text: str) -> bool:
@@ -166,24 +175,31 @@ def parse_natural_tool_request(text: str) -> Optional[Dict[str, Any]]:
 
     # Open search result by index
     m = re.search(
-        r"\bopen\s+(?:the\s+)?(?:top|first|second|third|result\s+\d+|result\s+one|result\s+two|result\s+three|result\s+four|result\s+five|result\s+first|result\s+second|result\s+third)\b",
+        # "open the second result" / "open the first one" - not "open the first tab in chrome".
+        r"\bopen\s+(?:the\s+)?(?:(?:top|first|second|third)(?:\s+(?:one|result|link|site|page|hit|source)\b|\s*$)"
+        r"|(?:result\s+\d+|result\s+one|result\s+two|result\s+three|result\s+four|result\s+five|result\s+first|result\s+second|result\s+third)\b)",
         s, re.IGNORECASE,
     )
     if m:
         token = m.group(0).lower()
-        if "top" in token or "first" in token:
+        num = re.search(r"\bresult\s+(\d+)\b", token)
+        if num:
+            result_number = int(num.group(1))
+            if result_number < 1:
+                return None
+            idx = result_number - 1
+        elif "top" in token or "first" in token:
             idx = 0
-        elif "second" in token or "result 2" in token or "result two" in token:
+        elif "second" in token or "result two" in token:
             idx = 1
-        elif "third" in token or "result 3" in token or "result three" in token:
+        elif "third" in token or "result three" in token:
             idx = 2
-        elif "result 4" in token or "result four" in token:
+        elif "result four" in token:
             idx = 3
-        elif "result 5" in token or "result five" in token:
+        elif "result five" in token:
             idx = 4
         else:
-            num = re.search(r"\bresult\s+(\d+)\b", token)
-            idx = max(0, int(num.group(1)) - 1) if num else 0
+            idx = 0
         return {
             "name": "open_search_result",
             "args": {"index": idx},
@@ -247,7 +263,6 @@ def parse_natural_tool_request(text: str) -> Optional[Dict[str, Any]]:
         raw_url = clean_url_text(m.group(1))
         if raw_url and is_common_tld(raw_url):
             return {"name": "open_url", "args": {"url": raw_url}, "needs_confirm": True, "confirm_prompt": f"Open {raw_url}", "raw": s}
-        return None
 
     # Web search
     m = re.match(
@@ -344,6 +359,8 @@ def format_tool_preview(name: str, args: Dict[str, Any]) -> str:
         return f"{verb} {path} with: {content}" if content else f"{verb} {path}"
     if name == "delete_file":
         return f"delete {args.get('path', '')}"
+    if name == "delete_saved_item":
+        return f"delete saved {args.get('kind', 'item')} {args.get('id', '')}"
     if name == "open_url":
         return f"open {args.get('url', '')}"
     if name == "web_search":
@@ -352,7 +369,10 @@ def format_tool_preview(name: str, args: Dict[str, Any]) -> str:
         return f"I'll generate an image of: {str(args.get('prompt', ''))[:80]}"
     if name in {"analyze_screenshot", "analyze_image"}:
         return f"I'll analyze the image: {str(args.get('question', ''))[:80]}"
-    return ""
+    details = json.dumps(args, ensure_ascii=False, default=str)
+    if len(details) > 500:
+        details = details[:500] + "… (preview shortened)"
+    return f"{name}: {details}"
 
 
 def tool_restricted_message(voice_store) -> str:

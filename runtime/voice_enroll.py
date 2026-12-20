@@ -36,6 +36,7 @@ from typing import Any, Dict, Optional, Sequence
 import numpy as np
 
 from runtime.text_utils import normalize_text
+from voice.ops import average_embeddings, normalize_embedding
 
 # Standardized stage names (the keys that show up in
 # ``RuntimeState.pending_voice_enroll['stage']``). Both CLI and Discord
@@ -130,6 +131,7 @@ def step_capture_phrase(
     embedding: Optional[np.ndarray],
     audio_seconds: float,
     min_seconds: float,
+    min_similarity: float = 0.60,
 ) -> CaptureStepResult:
     """Advance the capture-phrase stage by one step.
 
@@ -140,21 +142,34 @@ def step_capture_phrase(
     the *flow* is shared. Reply strings here are deliberately plain so
     both CLI (TTS) and Discord (text channel) can speak them as-is.
     """
-    if audio_seconds < min_seconds:
+    if not np.isfinite(audio_seconds) or audio_seconds < min_seconds:
         return CaptureStepResult(
             reply="Please speak a little longer so I can capture your voice.",
             pending=pending,
             too_short=True,
         )
 
-    if embedding is None:
+    vector = normalize_embedding(embedding)
+    if vector is None:
         return CaptureStepResult(
             reply="I couldn't capture that phrase. Try again.",
             pending=pending,
         )
 
     embeddings = list(pending.get("embeddings", []))
-    embeddings.append(embedding)
+    if embeddings:
+        centroid = average_embeddings(embeddings)
+        if centroid is None or centroid.shape != vector.shape:
+            return CaptureStepResult(
+                reply="The voice samples aren't compatible. Please restart voice enrollment.",
+                pending=None,
+            )
+        if float(np.dot(centroid, vector)) < min_similarity:
+            return CaptureStepResult(
+                reply="That phrase sounds different from the earlier samples. Please try again with just your voice and a quiet microphone.",
+                pending=pending,
+            )
+    embeddings.append(vector)
     remaining = max(0, int(pending.get("remaining", 1)) - 1)
     pending["embeddings"] = embeddings
     pending["remaining"] = remaining
@@ -166,8 +181,6 @@ def step_capture_phrase(
         )
 
     # All phrases collected — average the embeddings and signal done.
-    from voice.ops import average_embeddings
-
     avg = average_embeddings(embeddings)
     if avg is None:
         return CaptureStepResult(

@@ -1,0 +1,74 @@
+{
+  "source": "assets/rin/blender/production-v5/rin-articulated-v5.blend",
+  "source_sha256": "f7c9b277c3741c1fe697734f044acfe0046506b40a33cc15cc73427e052b4d4a",
+  "runtime_asset": "assets/rin/blender/production-v6/rin-articulated-v6.glb",
+  "authoring_master": "assets/rin/blender/production-v6/rin-articulated-v6.blend",
+  "triangles_before": 1269332,
+  "triangles_after": 1269332,
+  "deform_bones": 67,
+  "new_joints": [
+    "JacketHem.Back",
+    "JacketCollar.L",
+    "JacketCollar.R"
+  ],
+  "jacket_weights": {
+    "JacketHem.Back": {
+      "vertices": 10188,
+      "max": 0.4
+    },
+    "JacketCollar.L": {
+      "vertices": 10195,
+      "max": 0.46
+    },
+    "JacketCollar.R": {
+      "vertices": 10171,
+      "max": 0.46
+    }
+  },
+  "materials": [
+    "Rin_Body_v6",
+    "Rin_Hair_v6",
+    "Rin_Jacket_v6"
+  ],
+  "textures": {
+    "orm": "assets/rin/blender/production-v6/textures/rin-orm-v6.png",
+    "emissive": "assets/rin/blender/production-v6/textures/rin-emissive-v6.png"
+  },
+  "actions": [
+    "Idle",
+    "LookAround",
+    "Rin_Hand_Demo",
+    "Rin_Idle",
+    "Rin_Run",
+    "Rin_Walk",
+    "Rin_Wave",
+    "WalkInPlace",
+    "Wave"
+  ],
+  "morph_targets": [
+    "JawOpen",
+    "Smile",
+    "Concern",
+    "BrowRaise",
+    "BlinkLeft",
+    "BlinkRight"
+  ],
+  "review": [
+    "v6-jacket-front.png",
+    "v6-jacket-back.png",
+    "v6-hips-front.png",
+    "v6-three-quarter.png",
+    "v6-joints-collar.png",
+    "v6-joints-hem.png"
+  ],
+  "repaired_tangents": 0,
+  "occlusion_materials": [
+    "Rin_Body_v6",
+    "Rin_Hair_v6",
+    "Rin_Jacket_v6"
+  ],
+  "authoring_blend_bytes": 121325990,
+  "bytes": 112316708,
+  "sha256": "c3344d2a2f3b185df575a1a0459a03820f34f72476e24de7b611f71043c1ca0b",
+  "build_seconds": 29.0
+}

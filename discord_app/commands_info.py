@@ -26,6 +26,8 @@ HELP_TEXT = "\n".join(
         "Admin confirm: !link_confirm, !link_user_confirm @user, !link_user_confirm_id <id>",
         "Admin relabel: !relabel_canonical <old> <new>",
         "Admin summaries: !today_summaries_all",
+        "Computer workflows (admin DMs): !work help",
+        "Job applications (admin DMs): !jobs search <lockheed|northrop> <words>, !jobs apply <link>, !jobs status",
         "Sleep log: !sleep_log_on, !sleep_log_off",
     ]
 )

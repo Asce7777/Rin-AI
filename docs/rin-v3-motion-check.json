@@ -1,0 +1,29 @@
+{
+  "errors": [],
+  "models": {
+    "master": {
+      "triangles": 1269332,
+      "estimatedTextureMiB": 533,
+      "geometryMiB": 64.6,
+      "stance_ankle_drift_rms_px_per_second": 23.74982865068025,
+      "stance_samples": 225,
+      "support_range_m": 0.045923377714234985,
+      "largest_joint_step_m": 0.11595399508329883,
+      "all_finite": true,
+      "pose_samples": 809
+    },
+    "runtime": {
+      "triangles": 390216,
+      "estimatedTextureMiB": 149,
+      "geometryMiB": 22.3,
+      "stance_ankle_drift_rms_px_per_second": 0.0001813895712500516,
+      "stance_samples": 225,
+      "support_range_m": 0.009905548354532343,
+      "largest_joint_step_m": 0.11595399508329883,
+      "all_finite": true,
+      "pose_samples": 809
+    }
+  },
+  "stance_drift_reduction_percent": 99.99923624892661,
+  "ok": true
+}

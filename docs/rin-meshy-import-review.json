@@ -1,0 +1,329 @@
+{
+  "source": {
+    "source": "assets\\rin\\imports\\Meshy_AI_Rin_Anime_Character_1018204338_image-to-3d-texture.glb",
+    "sha256": "aeb1da0dddef03e0f5f2fb7d4946a7dfbff7bb84729d35634cab8f6e3e7d204c",
+    "bytes": 51827012,
+    "vertices": 654751,
+    "triangles": 1209612,
+    "materials": 1,
+    "meshes": 1,
+    "skins": 0,
+    "animations": 0,
+    "morph_targets": 0,
+    "bounds": {
+      "min": [
+        -0.402989000082016,
+        -0.9507709741592407,
+        -0.17266400158405304
+      ],
+      "max": [
+        0.401731014251709,
+        0.949521005153656,
+        0.17350299656391144
+      ]
+    },
+    "textures": [
+      {
+        "role": "base-color",
+        "size": [
+          4096,
+          4096
+        ],
+        "bytes": 8365049
+      },
+      {
+        "role": "metallic-roughness",
+        "size": [
+          2048,
+          2048
+        ],
+        "bytes": 1430328
+      },
+      {
+        "role": "normal",
+        "size": [
+          4096,
+          4096
+        ],
+        "bytes": 6561939
+      }
+    ],
+    "face_region_uv_bounds": [
+      [
+        7.400000322377309e-05,
+        0.0002390146255493164
+      ],
+      [
+        0.9999709725379944,
+        0.9999949932098389
+      ]
+    ],
+    "head_triangles": 413639,
+    "pbr_channel_percentiles": {
+      "roughness": [
+        0.0,
+        197.0,
+        219.0,
+        236.0,
+        255.0
+      ],
+      "metallic": [
+        0.0,
+        0.0,
+        0.0,
+        2.0,
+        205.0
+      ]
+    },
+    "scipy_available": true
+  },
+  "connectivity": {
+    "geometric_weld_tolerance": 1e-06,
+    "unique_positions": 604510,
+    "connected_components": 2,
+    "components_over_100_vertices": 2,
+    "largest_components": [
+      {
+        "id": 0,
+        "vertices": 597654,
+        "min": [
+          -0.402989,
+          -0.950771,
+          -0.172664
+        ],
+        "max": [
+          0.401731,
+          0.949521,
+          0.173503
+        ]
+      },
+      {
+        "id": 1,
+        "vertices": 6856,
+        "min": [
+          0.108433,
+          0.138948,
+          -0.053671
+        ],
+        "max": [
+          0.190525,
+          0.312511,
+          0.013132
+        ]
+      }
+    ]
+  },
+  "render_review": {
+    "errors": [],
+    "captures": [
+      {
+        "name": "body-front",
+        "framing": "body",
+        "angle": 0,
+        "material": "pbr",
+        "path": "assets/rin/imports/rin-original-review/body-front.png",
+        "bytes": 546176
+      },
+      {
+        "name": "body-back",
+        "framing": "body",
+        "angle": 180,
+        "material": "pbr",
+        "path": "assets/rin/imports/rin-original-review/body-back.png",
+        "bytes": 511605
+      },
+      {
+        "name": "face-front",
+        "angle": 0,
+        "material": "pbr",
+        "path": "assets/rin/imports/rin-original-review/face-front.png",
+        "bytes": 1224375
+      },
+      {
+        "name": "face-left-three-quarter",
+        "angle": 35,
+        "material": "pbr",
+        "path": "assets/rin/imports/rin-original-review/face-left-three-quarter.png",
+        "bytes": 1174036
+      },
+      {
+        "name": "face-right-three-quarter",
+        "angle": -35,
+        "material": "pbr",
+        "path": "assets/rin/imports/rin-original-review/face-right-three-quarter.png",
+        "bytes": 1118005
+      },
+      {
+        "name": "face-left-profile",
+        "angle": 90,
+        "material": "pbr",
+        "path": "assets/rin/imports/rin-original-review/face-left-profile.png",
+        "bytes": 943898
+      },
+      {
+        "name": "face-right-profile",
+        "angle": -90,
+        "material": "pbr",
+        "path": "assets/rin/imports/rin-original-review/face-right-profile.png",
+        "bytes": 939516
+      },
+      {
+        "name": "face-albedo",
+        "angle": 0,
+        "material": "flat",
+        "path": "assets/rin/imports/rin-original-review/face-albedo.png",
+        "bytes": 1160205
+      },
+      {
+        "name": "face-without-normal-map",
+        "angle": 0,
+        "material": "plain",
+        "path": "assets/rin/imports/rin-original-review/face-without-normal-map.png",
+        "bytes": 1215391
+      },
+      {
+        "name": "face-clay-front",
+        "angle": 0,
+        "material": "clay",
+        "path": "assets/rin/imports/rin-original-review/face-clay-front.png",
+        "bytes": 771701
+      },
+      {
+        "name": "face-clay-three-quarter",
+        "angle": 35,
+        "material": "clay",
+        "path": "assets/rin/imports/rin-original-review/face-clay-three-quarter.png",
+        "bytes": 742557
+      },
+      {
+        "name": "face-clay-profile",
+        "angle": 90,
+        "material": "clay",
+        "path": "assets/rin/imports/rin-original-review/face-clay-profile.png",
+        "bytes": 613747
+      }
+    ],
+    "source_sha256": "aeb1da0dddef03e0f5f2fb7d4946a7dfbff7bb84729d35634cab8f6e3e7d204c",
+    "info": {
+      "vertices": 654751,
+      "triangles": 1209612,
+      "textures": [
+        [
+          4096,
+          4096
+        ],
+        [
+          2048,
+          2048
+        ],
+        [
+          4096,
+          4096
+        ]
+      ]
+    },
+    "source_unchanged": true,
+    "ok": true
+  },
+  "gltf_validation": {
+    "validator_version": "2.0.0-dev.3.10",
+    "validated_at": "2026-10-18T20:54:23.691Z",
+    "issues": {
+      "numErrors": 0,
+      "numWarnings": 1,
+      "numInfos": 1,
+      "numHints": 0,
+      "messages": [
+        {
+          "code": "NODE_MATRIX_DEFAULT",
+          "message": "Do not specify default transform matrix.",
+          "severity": 2,
+          "pointer": "/nodes/0/matrix"
+        },
+        {
+          "code": "MESH_PRIMITIVE_GENERATED_TANGENT_SPACE",
+          "message": "Material requires a tangent space but the mesh primitive does not provide it. Runtime-generated tangent space may be non-portable across implementations.",
+          "severity": 1,
+          "pointer": "/meshes/0/primitives/0/material"
+        }
+      ],
+      "truncated": false
+    }
+  },
+  "findings": [
+    {
+      "finding": "Eyes, eyebrows, lash lines and smile are predominantly painted into the base-color texture rather than functional separate facial parts. Clay views have no defined eyelid openings or lip/mouth structure.",
+      "evidence": [
+        "face-front.png",
+        "face-albedo.png",
+        "face-clay-front.png",
+        "face-clay-three-quarter.png"
+      ]
+    },
+    {
+      "finding": "The central nose shading remains when color and normal maps are disabled. Surface shape/vertex-normal shading contributes; a texture-only change is not a complete repair.",
+      "evidence": [
+        "face-without-normal-map.png",
+        "face-clay-front.png",
+        "face-clay-profile.png"
+      ]
+    },
+    {
+      "finding": "The dominant fringe obscures almost the whole opposite eye in front and three-quarter views. Improve eye visibility with a restrained fringe adjustment while preserving the hairstyle.",
+      "evidence": [
+        "face-front.png",
+        "face-right-three-quarter.png"
+      ]
+    },
+    {
+      "finding": "Skin/ivory-colored contamination on indigo/teal hair and fragmented gold crescent marks are present in the base-color rendering, indicating texture projection artifacts.",
+      "evidence": [
+        "face-albedo.png",
+        "face-left-three-quarter.png",
+        "face-right-profile.png"
+      ]
+    },
+    {
+      "finding": "At a 1e-6 geometric weld tolerance there are two connected components; the largest contains 597654 of 604510 unique positions and spans the full character. Hair, head, clothing and limbs are not exported as independently named or separate objects.",
+      "evidence": [
+        "connectivity analysis",
+        "GLB single mesh/primitive structure"
+      ]
+    },
+    {
+      "finding": "No skinning, animation clips or morph targets are included. This is a high-detail static source asset, not an expression-ready desktop avatar.",
+      "evidence": [
+        "GLB structure"
+      ]
+    }
+  ],
+  "recommended_plan": [
+    {
+      "priority": 1,
+      "work": "Retain the original high-detail body and costume as the protected source. Make a separate head-repair working copy.",
+      "purpose": "Preserve the silhouette and garment detail the user likes."
+    },
+    {
+      "priority": 2,
+      "work": "Rebuild/retopologize the facial surface beneath the existing hair, shaping cheeks, nose and jaw with front/profile checks; establish deliberate eye and mouth placement against the original Rin reference.",
+      "purpose": "Repair the underlying facial proportions rather than moving a painted image across an arbitrary surface."
+    },
+    {
+      "priority": 3,
+      "work": "Create separate controllable eye surfaces/irises, eyelids and a simple lip/mouth interior. Refine only the fringe locks that hide the second eye.",
+      "purpose": "Support looking, blinking and speech while restoring the two-eye read of the reference."
+    },
+    {
+      "priority": 4,
+      "work": "Give the repaired head a clean UV layout and focused texture area; repaint face/lashes/iris and clean skin-colored patches from hair. Reconstruct a clean crescent clip if necessary. Recalculate tangent frames during export.",
+      "purpose": "Remove texture projection artifacts and improve close-up clarity."
+    },
+    {
+      "priority": 5,
+      "work": "Add blink, basic vowel/speech and emotion shapes, then retopologize/bake a lighter body mesh and rig it for the desktop renderer.",
+      "purpose": "Convert the static high-detail asset into an expressive real-time avatar while retaining its visual design."
+    }
+  ],
+  "source_modified": false,
+  "diagnostic_image": "assets/rin/imports/rin-original-review/face-diagnostic.png"
+}

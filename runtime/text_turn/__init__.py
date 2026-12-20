@@ -2,11 +2,8 @@
 
 This package drives the post-transcript processing flow: NLU parsing, memory
 prefetch / writes, tool dispatch, brain routing, TTS streaming, and session
-logging. The implementation currently lives in ``_core`` as a single large
-module for historical reasons; the package layout was introduced so future
-refactors can peel off well-bounded submodules (memory ops, tool dispatch,
-provisional-memory commands, episodic summary writer, etc.) without having
-to churn every import site.
+logging. ``_core`` coordinates focused modules for pending confirmations,
+native tool turns, NLU actions, context construction, and memory writes.
 
 Public API (callers should import only these names)::
 

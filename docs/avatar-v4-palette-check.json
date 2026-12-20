@@ -1,0 +1,66 @@
+{
+  "palette": {
+    "lining": "#e2f3ac",
+    "trim": "#c14e94",
+    "teal": "#296db8",
+    "skin": "#b47352"
+  },
+  "errors": [],
+  "canonical_before": "d1487d8771fa5fa07e481626219545f75d012904849f3aee9ff554fdb93bf9e3",
+  "live_face_changed": true,
+  "changed_pixels": 251569,
+  "export_colors": {
+    "InstrumentIvoryArmorSectors": {
+      "actual_linear_rgb": [
+        0.76052450467022,
+        0.8962693533719567,
+        0.41254261347374327
+      ],
+      "expected_linear_rgb": [
+        0.7605245046752924,
+        0.8962693533742664,
+        0.41254261348390375
+      ]
+    },
+    "InstrumentBrassPlateEdgesAndLocks": {
+      "actual_linear_rgb": [
+        0.5332764040016892,
+        0.07618538147321911,
+        0.29613827078752575
+      ],
+      "expected_linear_rgb": [
+        0.5332764040105052,
+        0.07618538148130785,
+        0.2961382707983211
+      ]
+    },
+    "InstrumentRecessedTealChannels": {
+      "actual_linear_rgb": [
+        0.02217388478862708,
+        0.15292615198613213,
+        0.4793201830913402
+      ],
+      "expected_linear_rgb": [
+        0.02217388479338738,
+        0.15292615199615017,
+        0.4793201831008268
+      ]
+    },
+    "AnatomicalFaceSculpt": {
+      "actual_first_vertex_linear_rgb": [
+        0.4694215655326843,
+        0.20947620272636414,
+        0.13005688786506653
+      ],
+      "expected_first_vertex_linear_rgb": [
+        0.4694215778639249,
+        0.20947620263317213,
+        0.1300568903524552
+      ]
+    }
+  },
+  "export_verified": true,
+  "export_bytes": 27423056,
+  "canonical_after": "d1487d8771fa5fa07e481626219545f75d012904849f3aee9ff554fdb93bf9e3",
+  "ok": true
+}

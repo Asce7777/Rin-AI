@@ -1,0 +1,14 @@
+[
+    {
+        "Process":  "pythonw",
+        "PID":  28128,
+        "WorkingSetMB":  205,
+        "CPUPercentOneCore":  39.7
+    },
+    {
+        "Process":  "VTube Studio",
+        "PID":  20000,
+        "WorkingSetMB":  768.1,
+        "CPUPercentOneCore":  35.9
+    }
+]

@@ -1,0 +1,49 @@
+{
+  "status": {
+    "connected": true,
+    "model": "hiyori",
+    "error": null,
+    "hotkeys": [
+      {
+        "name": "My Animation 1",
+        "id": "da30cafb7ebf408e9c13f3ccd9eb7de2",
+        "type": "TriggerAnimation"
+      },
+      {
+        "name": "My Animation 2",
+        "id": "bf780696e0084292b7ff0ea910ef2412",
+        "type": "TriggerAnimation"
+      },
+      {
+        "name": "My Animation 3",
+        "id": "2bc13843b78f40608ce6c014e1a1bf96",
+        "type": "TriggerAnimation"
+      }
+    ],
+    "expressions": [],
+    "model_id": "e42ff247c0ee48f98fddbf8e65475803",
+    "desktop": {
+      "visible": true,
+      "position": "bottom-right",
+      "height": 440,
+      "monitor": 0,
+      "roam": false,
+      "revision": 1,
+      "receiving": true,
+      "error": null,
+      "model_id": "e42ff247c0ee48f98fddbf8e65475803",
+      "source_width": 3840,
+      "source_height": 2160,
+      "render_fps": 59.1
+    },
+    "phase": "idle",
+    "expression": "neutral",
+    "gesture": null,
+    "audio_buffer_frames": 0,
+    "host_pid": 14972
+  },
+  "direct_tts_verified": true,
+  "manual_expression_survived_acknowledgment": true,
+  "registered_native_tool_verified": true,
+  "model_animation_hotkey_verified": true
+}

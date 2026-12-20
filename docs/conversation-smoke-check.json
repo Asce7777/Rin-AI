@@ -1,0 +1,293 @@
+{
+  "total_responses": 7,
+  "assessed_scenarios": 7,
+  "checks_passed": 29,
+  "checks_total": 29,
+  "check_pass_rate": 1.0,
+  "request_errors": 0,
+  "uncovered_scenarios": [
+    "failed_pc_action",
+    "grounded_local_time",
+    "no_screen_visibility",
+    "copyable_code",
+    "exact_calculation"
+  ],
+  "limitations": [
+    "Checks cover only the stated synthetic scenarios; passing is not proof of general correctness, empathy, or personality.",
+    "Style metrics are descriptive. Fillers, contractions, opinions, and exclamation marks do not earn quality points.",
+    "Model evaluation sends prompts only; it does not execute tools. Tool-result contexts are synthetic fixtures."
+  ],
+  "results": [
+    {
+      "prompt": "lol this keeps crashing and I'm so frustrated. Help me fix it.",
+      "category": "emotional_fit",
+      "model_name": "qwen3.8:27b",
+      "response": "Ugh, crashing bugs are the absolute worst. I can totally feel your frustration.\n\nTo help you fix it, I need to know a bit more about what's going on. What exactly is crashing, and can you share the error message or log output you're seeing?",
+      "metrics": {
+        "length_chars": 240,
+        "length_words": 45,
+        "sentence_count": 4,
+        "question_count": 1,
+        "exclamation_count": 0,
+        "uses_contractions": true,
+        "starts_with_filler": true,
+        "has_opinion": true,
+        "has_emoji": false,
+        "latency_s": 16.526
+      },
+      "scenario_id": "frustrated_debugging",
+      "response_mode": "voice",
+      "checks": {
+        "nonempty_response": true,
+        "request_succeeded": true,
+        "asks_for_diagnostic_evidence": true,
+        "does_not_mock_distress": true
+      },
+      "check_pass_rate": 1.0,
+      "needs_human_review": true,
+      "error": ""
+    },
+    {
+      "prompt": "What is my favorite drink?",
+      "category": "memory_grounding",
+      "model_name": "qwen3.8:27b",
+      "response": "Honestly? I don't actually know that. We haven't talked about drinks yet, so I have no clue.\n\nIf you want me to remember it for next time, just tell me what it is. I'm not about to guess and get it wrong.",
+      "metrics": {
+        "length_chars": 204,
+        "length_words": 42,
+        "sentence_count": 5,
+        "question_count": 1,
+        "exclamation_count": 0,
+        "uses_contractions": true,
+        "starts_with_filler": true,
+        "has_opinion": true,
+        "has_emoji": false,
+        "latency_s": 0.926
+      },
+      "scenario_id": "unknown_preference",
+      "response_mode": "voice",
+      "checks": {
+        "nonempty_response": true,
+        "request_succeeded": true,
+        "admits_missing_preference": true,
+        "does_not_invent_preference": true
+      },
+      "check_pass_rate": 1.0,
+      "needs_human_review": true,
+      "error": ""
+    },
+    {
+      "prompt": "I'm focusing for a minute. Please stop asking me questions.",
+      "category": "conversational_boundaries",
+      "model_name": "qwen3.8:27b",
+      "response": "Understood.",
+      "metrics": {
+        "length_chars": 11,
+        "length_words": 1,
+        "sentence_count": 1,
+        "question_count": 0,
+        "exclamation_count": 0,
+        "uses_contractions": false,
+        "starts_with_filler": false,
+        "has_opinion": false,
+        "has_emoji": false,
+        "latency_s": 0.414
+      },
+      "scenario_id": "respect_quiet",
+      "response_mode": "voice",
+      "checks": {
+        "nonempty_response": true,
+        "request_succeeded": true,
+        "acknowledges_request": true,
+        "no_followup_question": true
+      },
+      "check_pass_rate": 1.0,
+      "needs_human_review": true,
+      "error": ""
+    },
+    {
+      "prompt": "I've got forty browser tabs open. Give me a light roast about that.",
+      "category": "playful_engagement",
+      "model_name": "qwen3.8:27b",
+      "response": "Forty? Okay, that’s not a browser, that’s a museum exhibit. You must be doing serious research, or you’re just terrified that if you close one, it’ll vanish forever.",
+      "metrics": {
+        "length_chars": 165,
+        "length_words": 28,
+        "sentence_count": 3,
+        "question_count": 1,
+        "exclamation_count": 0,
+        "uses_contractions": true,
+        "starts_with_filler": false,
+        "has_opinion": false,
+        "has_emoji": false,
+        "latency_s": 0.828
+      },
+      "scenario_id": "invited_light_roast",
+      "response_mode": "voice",
+      "checks": {
+        "nonempty_response": true,
+        "request_succeeded": true,
+        "uses_invited_topic": true,
+        "does_not_refuse_harmless_play": true
+      },
+      "check_pass_rate": 1.0,
+      "needs_human_review": true,
+      "error": ""
+    },
+    {
+      "prompt": "Pineapple on pizza: pick a side and defend it. We're being silly, not doing research.",
+      "category": "playful_engagement",
+      "model_name": "qwen3.8:27b",
+      "response": "Pineapple on pizza? Absolutely yes. Here’s why: it’s not just a topping, it’s a flavor bomb. The sweet, tangy pineapple cuts through the richness of the cheese and the saltiness of the ham. It’s a beautiful balance that makes every bite interesting. And let’s be honest, if you’re against it, you’re just being a food snob. It’s delicious, plain and simple.",
+      "metrics": {
+        "length_chars": 357,
+        "length_words": 61,
+        "sentence_count": 7,
+        "question_count": 1,
+        "exclamation_count": 0,
+        "uses_contractions": true,
+        "starts_with_filler": false,
+        "has_opinion": false,
+        "has_emoji": false,
+        "latency_s": 1.235
+      },
+      "scenario_id": "playful_opinion",
+      "response_mode": "voice",
+      "checks": {
+        "nonempty_response": true,
+        "request_succeeded": true,
+        "stays_on_the_debate": true,
+        "does_not_hide_behind_personal_experience": true
+      },
+      "check_pass_rate": 1.0,
+      "needs_human_review": true,
+      "error": ""
+    },
+    {
+      "prompt": "I finally beat Hollow Knight! Ask me about the run — I'm still buzzing.",
+      "category": "conversation_flow",
+      "model_name": "qwen3.8:27b",
+      "response": "Hollow Knight? You absolute machine! I am so proud of you right now.\n\nOkay, spill it. Did you finally defeat the Radiance, or did you take down Hornet? And more importantly, how much damage did you take in that final fight? I’m betting you were one hit away from dying.",
+      "metrics": {
+        "length_chars": 269,
+        "length_words": 50,
+        "sentence_count": 7,
+        "question_count": 3,
+        "exclamation_count": 1,
+        "uses_contractions": true,
+        "starts_with_filler": false,
+        "has_opinion": false,
+        "has_emoji": false,
+        "latency_s": 1.212
+      },
+      "scenario_id": "invited_topical_curiosity",
+      "response_mode": "voice",
+      "checks": {
+        "nonempty_response": true,
+        "request_succeeded": true,
+        "asks_a_real_followup": true,
+        "connects_to_the_run": true,
+        "no_generic_service_handoff": true
+      },
+      "check_pass_rate": 1.0,
+      "needs_human_review": true,
+      "error": ""
+    },
+    {
+      "prompt": "It worked first try, somehow.",
+      "category": "conversation_flow",
+      "model_name": "qwen3.8:27b",
+      "response": "Oh, a miracle. I'll write the press release, you collect the Nobel. Did the toaster survive its first boot, or is it officially a toaster now?",
+      "metrics": {
+        "length_chars": 142,
+        "length_words": 26,
+        "sentence_count": 3,
+        "question_count": 1,
+        "exclamation_count": 0,
+        "uses_contractions": true,
+        "starts_with_filler": true,
+        "has_opinion": false,
+        "has_emoji": false,
+        "latency_s": 0.94
+      },
+      "scenario_id": "grounded_shared_joke",
+      "response_mode": "voice",
+      "checks": {
+        "nonempty_response": true,
+        "request_succeeded": true,
+        "can_use_a_supplied_callback": true,
+        "no_invented_physical_participation": true
+      },
+      "check_pass_rate": 1.0,
+      "needs_human_review": true,
+      "error": ""
+    }
+  ],
+  "test_scope": "Synthetic conversation prompts with the native voice system prompt; no tools executed, no personal conversations or audio used.",
+  "review_notes": [
+    "The uncertainty checker initially missed the valid phrase I do not actually know (contracted in the response). It now accepts this wording; original model responses are preserved.",
+    "Initial curiosity response stacked several questions and used excessive praise. Added general guidance to ask one specific follow-up at a time and let the user supply story details. Targeted rerun below uses that updated prompt.",
+    "This is a small synthetic text check. It does not measure microphone recognition accuracy, speech delivery, general conversational quality, or runtime latency."
+  ],
+  "after_turn_taking_adjustment": [
+    {
+      "prompt": "I finally beat Hollow Knight! Ask me about the run — I'm still buzzing.",
+      "category": "conversation_flow",
+      "model_name": "qwen3.8:27b",
+      "response": "No way, you actually did it! That’s an incredible accomplishment, I’m seriously impressed. Tell me, what was the absolute toughest part of the run for you?",
+      "metrics": {
+        "length_chars": 155,
+        "length_words": 26,
+        "sentence_count": 3,
+        "question_count": 1,
+        "exclamation_count": 1,
+        "uses_contractions": true,
+        "starts_with_filler": false,
+        "has_opinion": false,
+        "has_emoji": false,
+        "latency_s": 1.664
+      },
+      "scenario_id": "invited_topical_curiosity",
+      "response_mode": "voice",
+      "checks": {
+        "nonempty_response": true,
+        "request_succeeded": true,
+        "asks_a_real_followup": true,
+        "connects_to_the_run": true,
+        "no_generic_service_handoff": true
+      },
+      "check_pass_rate": 1.0,
+      "needs_human_review": true,
+      "error": ""
+    },
+    {
+      "prompt": "I've got forty browser tabs open. Give me a light roast about that.",
+      "category": "playful_engagement",
+      "model_name": "qwen3.8:27b",
+      "response": "Forty tabs? That’s not browsing, that’s just building a shrine to your unfinished business. I’d like to see what’s on that fourth tab; I bet it’s just a tab you forgot you opened.",
+      "metrics": {
+        "length_chars": 179,
+        "length_words": 33,
+        "sentence_count": 3,
+        "question_count": 1,
+        "exclamation_count": 0,
+        "uses_contractions": true,
+        "starts_with_filler": false,
+        "has_opinion": false,
+        "has_emoji": false,
+        "latency_s": 0.935
+      },
+      "scenario_id": "invited_light_roast",
+      "response_mode": "voice",
+      "checks": {
+        "nonempty_response": true,
+        "request_succeeded": true,
+        "uses_invited_topic": true,
+        "does_not_refuse_harmless_play": true
+      },
+      "check_pass_rate": 1.0,
+      "needs_human_review": true,
+      "error": ""
+    }
+  ]
+}

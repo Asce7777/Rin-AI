@@ -6,11 +6,23 @@ from __future__ import annotations
 
 import subprocess
 import json
-import os
+import importlib.util
+import shutil
+import sys
 from pathlib import Path
 from typing import Any, Dict, Optional
 
-MUSIC_CACHE_DIR = Path("music_cache")
+
+def _ytdlp_command() -> list[str]:
+    # Entry points launched with a venv Python need not have its Scripts on PATH.
+    if importlib.util.find_spec("yt_dlp") is not None:
+        return [sys.executable, "-m", "yt_dlp"]
+    executable = shutil.which("yt-dlp")
+    return [executable] if executable else []
+
+
+def audio_download_available() -> bool:
+    return bool(_ytdlp_command() and shutil.which("ffmpeg"))
 
 
 def search_youtube(query: str, max_results: int = 1) -> Optional[Dict[str, Any]]:
@@ -19,14 +31,16 @@ def search_youtube(query: str, max_results: int = 1) -> Optional[Dict[str, Any]]
     Returns dict with keys: url, title, duration, uploader, or None.
     """
     try:
-        cmd = [
-            "yt-dlp",
+        command = _ytdlp_command()
+        if not command:
+            return None
+        cmd = command + [
             "--dump-json",
             "--no-download",
             "--default-search", "ytsearch",
             f"ytsearch{max_results}:{query}",
         ]
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+        result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
         if result.returncode != 0:
             return None
         for line in result.stdout.strip().split("\n"):
@@ -52,34 +66,38 @@ def download_audio(url: str, output_dir: str = "music_cache") -> Optional[str]:
 
     Returns the path to the downloaded audio file, or None on failure.
     """
-    out_dir = Path(output_dir)
+    out_dir = Path(output_dir).resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
     # Use a template that creates a predictable filename
     template = str(out_dir / "%(id)s.%(ext)s")
     try:
-        cmd = [
-            "yt-dlp",
+        command = _ytdlp_command()
+        if not command:
+            return None
+        cmd = command + [
             "-x",  # extract audio
             "--audio-format", "opus",
             "--audio-quality", "5",
             "-o", template,
             "--no-playlist",
             "--max-filesize", "50M",
+            "--encoding", "utf-8",
+            "--print", "after_move:filepath",
+            "--no-simulate",
             url,
         ]
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+        result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
         if result.returncode != 0:
             return None
-        # Find the downloaded file
-        for line in result.stdout.split("\n"):
-            if "[ExtractAudio]" in line and "Destination:" in line:
-                path = line.split("Destination:")[-1].strip()
-                if os.path.exists(path):
-                    return path
-        # Fallback: find most recent file in output dir
-        files = sorted(out_dir.glob("*.*"), key=lambda p: p.stat().st_mtime, reverse=True)
-        if files:
-            return str(files[0])
+        # yt-dlp reports the final postprocessed path even on cache hits.
+        # Never guess from cache modification times: that can play an
+        # unrelated song (or an unfinished .part file) after a skipped job.
+        for line in reversed(result.stdout.splitlines()):
+            if not line.strip():
+                continue
+            path = Path(line.strip()).resolve()
+            if out_dir in path.parents and path.is_file() and path.suffix.lower() == ".opus":
+                return str(path)
     except Exception:
         pass
     return None
@@ -90,7 +108,9 @@ def search_and_download(query: str) -> Optional[Dict[str, Any]]:
 
     Returns {"path": str, "title": str, "url": str} or None.
     """
-    info = search_youtube(query)
+    from tools.video import youtube_video_url
+    direct = youtube_video_url(query)
+    info = {"url": direct, "title": "YouTube audio"} if direct else search_youtube(query)
     if not info:
         return None
     url = info.get("url", "")

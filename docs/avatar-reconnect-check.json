@@ -1,0 +1,9 @@
+{
+  "reconnected": true,
+  "connections": 2,
+  "elapsed_s": 1.01,
+  "latest_phase_preserved": true,
+  "stale_mouth_replayed": false,
+  "all_sockets_closed": true,
+  "worker_stopped": true
+}

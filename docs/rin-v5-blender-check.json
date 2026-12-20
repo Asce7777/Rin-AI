@@ -1,0 +1,94 @@
+{
+  "errors": [],
+  "controls": [
+    {
+      "name": "IK_Leg_L",
+      "effector_error_m": 6.6243332164347825e-06
+    },
+    {
+      "name": "IK_Leg_R",
+      "effector_error_m": 6.54073566264555e-06
+    },
+    {
+      "name": "IK_Arm_L",
+      "effector_error_m": 1.2095725607167348e-07
+    },
+    {
+      "name": "IK_Arm_R",
+      "effector_error_m": 1.2095725607167348e-07
+    }
+  ],
+  "captures": [
+    "assets\\rin\\blender\\production-v5\\review\\v4-arm-twist.png",
+    "assets\\rin\\blender\\production-v5\\review\\v5-arm-twist-linear.png",
+    "assets\\rin\\blender\\production-v5\\review\\v5-hand-controls.png",
+    "assets\\rin\\blender\\production-v5\\review\\v5-idle.png"
+  ],
+  "saved_action": "Rin_Idle",
+  "deform_bones": 64,
+  "triangles": 1269332,
+  "max_original_coordinate_error_m": 0.0,
+  "twist_drivers": [
+    {
+      "name": "UpperArmTwist1.L",
+      "actual_radians": -0.5999999046325684,
+      "expected_radians": -0.6
+    },
+    {
+      "name": "UpperArmTwist2.L",
+      "actual_radians": -0.31999996304512024,
+      "expected_radians": -0.32
+    },
+    {
+      "name": "ForearmTwist1.L",
+      "actual_radians": 0.6000000238418579,
+      "expected_radians": 0.6
+    },
+    {
+      "name": "ForearmTwist2.L",
+      "actual_radians": 1.2000000476837158,
+      "expected_radians": 1.2
+    },
+    {
+      "name": "UpperArmTwist1.R",
+      "actual_radians": -0.5999999642372131,
+      "expected_radians": -0.6
+    },
+    {
+      "name": "UpperArmTwist2.R",
+      "actual_radians": -0.3199999928474426,
+      "expected_radians": -0.32
+    },
+    {
+      "name": "ForearmTwist1.R",
+      "actual_radians": 0.6000000238418579,
+      "expected_radians": 0.6
+    },
+    {
+      "name": "ForearmTwist2.R",
+      "actual_radians": 1.2000000476837158,
+      "expected_radians": 1.2
+    }
+  ],
+  "grip_rotation_radians": 1.8400004545794886,
+  "face_jaw_slider": 0.6000000238418579,
+  "skin_changes": {
+    "body": {
+      "max_displacement_m": 0.041252411901950836,
+      "triangle_corners_changed_over_0_1mm": 73086
+    },
+    "face": {
+      "max_displacement_m": 0.0,
+      "triangle_corners_changed_over_0_1mm": 0
+    },
+    "hair": {
+      "max_displacement_m": 0.0,
+      "triangle_corners_changed_over_0_1mm": 0
+    },
+    "jacket": {
+      "max_displacement_m": 0.05870851129293442,
+      "triangle_corners_changed_over_0_1mm": 347173
+    }
+  },
+  "ok": true
+}

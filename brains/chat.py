@@ -25,6 +25,8 @@ class ToolCallRequest:
 class ChatResult:
     content: str
     tool_calls: List[ToolCallRequest] = field(default_factory=list)
+    finish_reason: str = "stop"
+    usage: Dict[str, Any] = field(default_factory=dict)
 
 
 # fn(messages, *, tools=None, on_sentence=None, first_sentence_min_chars=0, meta=None) -> ChatResult

@@ -1,0 +1,61 @@
+{
+  "errors": [],
+  "active_action_on_open": "Rin_Idle",
+  "triangles": 1269332,
+  "parts": {
+    "Rin_Body_v4": "body",
+    "Rin_Face_v4": "face",
+    "Rin_Hair_v4": "hair",
+    "Rin_Jacket_v4": "jacket"
+  },
+  "deform_bones": 56,
+  "image_sizes": [
+    [
+      2048,
+      2048
+    ],
+    [
+      4096,
+      4096
+    ],
+    [
+      8192,
+      8192
+    ]
+  ],
+  "actions": [
+    "Idle",
+    "LookAround",
+    "Rin_Idle",
+    "Rin_Run",
+    "Rin_Walk",
+    "Rin_Wave",
+    "WalkInPlace",
+    "Wave"
+  ],
+  "controls": [
+    {
+      "name": "IK_Leg_L",
+      "effector_error_m": 6.6243332164347825e-06,
+      "pole_alignment": 0.9999998352209332
+    },
+    {
+      "name": "IK_Leg_R",
+      "effector_error_m": 6.54073566264555e-06,
+      "pole_alignment": 0.9999999891595053
+    },
+    {
+      "name": "IK_Arm_L",
+      "effector_error_m": 1.2095725607167348e-07,
+      "pole_alignment": 0.9999999967985786
+    },
+    {
+      "name": "IK_Arm_R",
+      "effector_error_m": 1.2095725607167348e-07,
+      "pole_alignment": 0.9999999967985786
+    }
+  ],
+  "jaw_slider": 0.6000000238418579,
+  "finger_joints": 30,
+  "ok": true
+}

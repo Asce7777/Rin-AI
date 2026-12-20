@@ -5,7 +5,7 @@ The streaming pipeline works as:
     LLM streams tokens -> sentence callback -> TTS synthesize_to_file -> WAV path -> queue -> this worker
 
 This module provides a worker thread that reads WAV file paths from a queue
-and plays them back-to-back through the default audio output device.  It
+and plays them back-to-back through the configured audio output device. It
 supports cancellation for barge-in: when cancelled, current playback stops
 and queued files are discarded.
 """
@@ -29,7 +29,7 @@ SENTINEL_DONE = "DONE"
 SENTINEL_CANCEL = "CANCEL"
 
 # Clips are written in slices this long so a barge-in can cut playback mid-clip.
-_WRITE_SLICE_S = 0.05
+_WRITE_SLICE_S = 0.02
 
 
 class PlaybackMeter:
@@ -92,15 +92,23 @@ class _ClipPlayer:
     def __init__(self) -> None:
         self._stream: Optional[sd.OutputStream] = None
         self._format: Tuple[int, int] = (0, 0)
+        self._audio_cursor = 0.0
+        self.visemes = ()
 
     def play(self, samples: np.ndarray, sample_rate: int, cancel_event: Optional[threading.Event]) -> bool:
         """Queue ``samples`` (frames x channels) for playback; False if cancelled."""
+        if cancel_event is not None and cancel_event.is_set():
+            self.abort()
+            return False
         fmt = (sample_rate, samples.shape[1])
         if self._stream is None or fmt != self._format:
             self.finish()
-            self._stream = sd.OutputStream(samplerate=sample_rate, channels=samples.shape[1], dtype="float32")
+            from audio.devices import configured_output_device
+            self._stream = sd.OutputStream(device=configured_output_device(), samplerate=sample_rate,
+                                           channels=samples.shape[1], dtype="float32")
             self._stream.start()
             self._format = fmt
+            self._audio_cursor = 0.0
         step = max(1, int(sample_rate * _WRITE_SLICE_S))
         for i in range(0, len(samples), step):
             if cancel_event is not None and cancel_event.is_set():
@@ -111,8 +119,35 @@ class _ClipPlayer:
                 playback_meter.note(_slice_rms(chunk))
             except Exception:
                 pass
+            self._animate(chunk, sample_rate, i / sample_rate)
             self._stream.write(chunk)
         return True
+
+    def _animate(self, chunk, sample_rate, clip_seconds):
+        from avatar.runtime import current
+        avatar = current()
+        if avatar is None:
+            return
+        try:
+            from audio.visemes import shape_at
+            latency = float(getattr(self._stream, "latency", 0.04))
+            start = max(self._audio_cursor, time.monotonic() + max(0, latency))
+            frames = []
+            step = max(1, sample_rate // 100)
+            for offset in range(0, len(chunk), step):
+                rms = _slice_rms(chunk[offset:offset + step])
+                opening = min(0.90, max(0.0, (rms - 0.003) * 5.5) ** 0.65)
+                shape = shape_at(self.visemes, clip_seconds + offset / sample_rate)
+                form = 0.0
+                if shape is not None:
+                    phoneme_opening, form = shape
+                    opening = 0.0 if phoneme_opening == 0 else min(0.95, opening * 0.45 + phoneme_opening * 0.55) if rms > 0.003 else 0.0
+                frames.append((start + offset / sample_rate, opening, form))
+            avatar.audio(frames)
+            self._audio_cursor = start + len(chunk) / sample_rate
+        except Exception:
+            # Presentation must never turn an otherwise playable clip into an error.
+            pass
 
     def finish(self) -> None:
         """Let buffered audio play out, then close the device."""
@@ -120,6 +155,8 @@ class _ClipPlayer:
 
     def abort(self) -> None:
         """Drop buffered audio immediately (barge-in)."""
+        from avatar.runtime import cancel_audio
+        cancel_audio()
         self._close(drain=False)
 
     def _close(self, *, drain: bool) -> None:
@@ -131,9 +168,15 @@ class _ClipPlayer:
                 stream.stop()
             else:
                 stream.abort()
-            stream.close()
         except Exception as e:
             print(f"[PLAYBACK] stream close error: {e}")
+        finally:
+            try:
+                stream.close()
+            except Exception as e:
+                print(f"[PLAYBACK] device close error: {e}")
+            from avatar.runtime import cancel_audio
+            cancel_audio()
 
 
 def _load_clip(path: str) -> Optional[Tuple[np.ndarray, int]]:
@@ -147,12 +190,14 @@ def _load_clip(path: str) -> Optional[Tuple[np.ndarray, int]]:
 
 
 def play_wav(path: str, cancel_event: Optional[threading.Event] = None) -> None:
-    """Play a single WAV file through the default speaker, interruptible."""
+    """Play a single WAV file through the configured speaker, interruptible."""
     clip = _load_clip(path)
     if clip is None:
         return
     player = _ClipPlayer()
     try:
+        from audio.visemes import get
+        player.visemes = get(path)
         if player.play(*clip, cancel_event):
             player.finish()
     except Exception as e:
@@ -187,36 +232,39 @@ def playback_worker(
                     break
                 continue
 
-            if path == SENTINEL_DONE:
-                break
-
-            if path == SENTINEL_CANCEL or cancel_event.is_set():
+            if path == SENTINEL_CANCEL:
+                cancel_event.set()
+            if cancel_event.is_set():
+                _cleanup_path(path, cleanup)
                 _drain_and_cleanup(audio_queue, cleanup)
+                break
+            if path == SENTINEL_DONE:
                 break
 
             clip = _load_clip(path)
             if clip is not None:
                 try:
+                    from audio.visemes import get
+                    player.visemes = get(path)
                     player.play(*clip, cancel_event)
                 except Exception as e:
                     player.abort()
                     print(f"[PLAYBACK] error playing {path}: {e}")
 
-            if cleanup and not is_reaction_clip(path):
-                try:
-                    os.remove(path)
-                except Exception:
-                    pass
+            _cleanup_path(path, cleanup)
 
             if cancel_event.is_set():
                 _drain_and_cleanup(audio_queue, cleanup)
                 break
     finally:
-        playback_meter.stop()
-        if cancel_event.is_set():
-            player.abort()
-        else:
-            player.finish()
+        try:
+            if cancel_event.is_set():
+                player.abort()
+            else:
+                player.finish()
+        finally:
+            # Keep the reference active until the output buffer has drained.
+            playback_meter.stop()
 
 
 def start_playback_worker(
@@ -238,6 +286,22 @@ def start_playback_worker(
     return t
 
 
+def _cleanup_path(path, cleanup: bool) -> None:
+    if isinstance(path, str):
+        from audio.visemes import forget
+        forget(path)
+    if (
+        cleanup
+        and isinstance(path, str)
+        and path not in (SENTINEL_DONE, SENTINEL_CANCEL)
+        and not is_reaction_clip(path)
+    ):
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+
+
 def _drain_and_cleanup(q: queue.Queue, cleanup: bool) -> None:
     """Discard all remaining items from the queue, optionally deleting files."""
     while True:
@@ -245,13 +309,4 @@ def _drain_and_cleanup(q: queue.Queue, cleanup: bool) -> None:
             path = q.get_nowait()
         except queue.Empty:
             break
-        if (
-            cleanup
-            and path not in (SENTINEL_DONE, SENTINEL_CANCEL)
-            and isinstance(path, str)
-            and not is_reaction_clip(path)
-        ):
-            try:
-                os.remove(path)
-            except Exception:
-                pass
+        _cleanup_path(path, cleanup)

@@ -87,6 +87,7 @@ def log_session_turn(
     user_id: str,
     memory_write_enabled: bool,
     memory_read_enabled: bool,
+    generation: Optional[Dict[str, Any]] = None,
 ) -> None:
     global _session_turn_counter
     if not SESSION_LOG_ENABLED or not _session_log_path:
@@ -105,6 +106,7 @@ def log_session_turn(
         "actions_executed": actions_executed,
         "user_text": user_text,
         "assistant_text": assistant_text,
+        "generation": generation or {},
     }
 
     with _session_log_lock:

@@ -19,10 +19,8 @@ Usage:
 """
 from __future__ import annotations
 
-import json
 import os
 import threading
-from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from training.data_collector import TRAINING_DATA_DIR

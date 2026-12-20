@@ -1,0 +1,83 @@
+{
+  "source_sha256": "6c468e97b5d60f46a2df56cf081b254d7c8b426e9db61f47fccffda15a106cfd",
+  "output_sha256": "8ddc6fea4917b8b3948c252fa3948afc44deee8857b8a8aab633b9968e408ffc",
+  "source_unchanged": true,
+  "triangles_source": 1269332,
+  "triangles_output": 1269332,
+  "vertices_source": 689007,
+  "vertices_output": 689008,
+  "max_geometry_error_m": 1.3991234108893193e-07,
+  "max_position_uv_correspondence_error": 1.3991234108893193e-07,
+  "textures": {
+    "baseColorTexture": {
+      "source": {
+        "sha256": "5d67b4e7cdc85738f28a15b500abaadc14e8953d1729ece087726e00c3a485b6",
+        "dimensions": [
+          8192,
+          8192
+        ],
+        "bytes": 27790148
+      },
+      "output": {
+        "sha256": "5d67b4e7cdc85738f28a15b500abaadc14e8953d1729ece087726e00c3a485b6",
+        "dimensions": [
+          8192,
+          8192
+        ],
+        "bytes": 27790148
+      }
+    },
+    "normalTexture": {
+      "source": {
+        "sha256": "d61b1df61ca46018ad9ad49e4bfd5a82e601d480969b56e8fd613bd2e0a6bde3",
+        "dimensions": [
+          4096,
+          4096
+        ],
+        "bytes": 7241529
+      },
+      "output": {
+        "sha256": "d61b1df61ca46018ad9ad49e4bfd5a82e601d480969b56e8fd613bd2e0a6bde3",
+        "dimensions": [
+          4096,
+          4096
+        ],
+        "bytes": 7241529
+      }
+    },
+    "metallicRoughnessTexture": {
+      "source": {
+        "sha256": "9aac93d3d705154f9ee12f757ed3114dc4d90844278ec1078f1bc273ea24d64c",
+        "dimensions": [
+          4096,
+          4096
+        ],
+        "bytes": 2938063
+      },
+      "output": {
+        "sha256": "9aac93d3d705154f9ee12f757ed3114dc4d90844278ec1078f1bc273ea24d64c",
+        "dimensions": [
+          4096,
+          4096
+        ],
+        "bytes": 2938063
+      }
+    }
+  },
+  "images_byte_identical": true,
+  "skins": 1,
+  "skin_joints": 21,
+  "max_influences": 4,
+  "unweighted_vertices": 0,
+  "max_weight_sum_error": 1.1920928955078125e-07,
+  "finite_weights": true,
+  "joint_indices_valid": true,
+  "animations": [
+    "Idle",
+    "LookAround",
+    "WalkInPlace",
+    "Wave"
+  ],
+  "normal_map_strength": 0.44999998807907104,
+  "ok": true
+}

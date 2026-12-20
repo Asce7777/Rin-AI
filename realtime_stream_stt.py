@@ -57,6 +57,7 @@ class RealtimeSTTStreamer:
 
         self._ws: Optional[websocket.WebSocketApp] = None
         self._ws_thread: Optional[threading.Thread] = None
+        self._sender_thread: Optional[threading.Thread] = None
 
         self._send_q: "queue.Queue[Optional[str]]" = queue.Queue()
         self._opened = threading.Event()
@@ -66,11 +67,20 @@ class RealtimeSTTStreamer:
         self._partial = ""
         self._final: Optional[str] = None
         self._in_turn = False
+        self._accept_transcript = False
+        self._pending_item_id = None
 
     def start(self) -> None:
+        if self._is_connected:
+            return
+        if self._ws is not None:
+            self.close()
+        self._opened.clear()
+        self._done.clear()
+        self._err = None
+        self._send_q = queue.Queue()
         headers = [
             f"Authorization: Bearer {self._api_key}",
-            "OpenAI-Beta: realtime=v1",
         ]
 
         # Bind queue to the sender thread *locally*, not via self._send_q,
@@ -79,6 +89,8 @@ class RealtimeSTTStreamer:
         send_q = self._send_q
 
         def on_open(ws):
+            if ws is not self._ws:
+                return
             ws.send(json.dumps({
                 "type": "session.update",
                 "session": {
@@ -98,15 +110,17 @@ class RealtimeSTTStreamer:
                 try:
                     while True:
                         msg = send_q.get()
-                        if msg is None:
+                        if msg is None or ws is not self._ws:
                             return
                         ws.send(msg)
                 except Exception as e:
                     if ws is self._ws:
                         self._err = e
+                        self._opened.clear()
                         self._done.set()
 
-            threading.Thread(target=sender, daemon=True).start()
+            self._sender_thread = threading.Thread(target=sender, daemon=True, name="realtime-stt-send")
+            self._sender_thread.start()
 
         def on_message(ws, message):
             # Drop messages from a previous (now-stale) session. Without this
@@ -118,6 +132,16 @@ class RealtimeSTTStreamer:
                 data = json.loads(message)
                 t = data.get("type")
 
+                if t == "input_audio_buffer.committed":
+                    if self._accept_transcript:
+                        self._pending_item_id = data.get("item_id")
+                    return
+                if t and t.startswith("conversation.item.input_audio_transcription."):
+                    if not self._accept_transcript:
+                        return
+                    if self._pending_item_id and data.get("item_id") != self._pending_item_id:
+                        return
+
                 if t == "conversation.item.input_audio_transcription.delta":
                     delta = data.get("delta", "") or ""
                     if delta:
@@ -126,20 +150,26 @@ class RealtimeSTTStreamer:
                             print(delta, end="", flush=True)
 
                 elif t == "conversation.item.input_audio_transcription.completed":
-                    self._final = data.get("transcript", "") or self._partial
+                    # Empty completed transcripts are authoritative. A partial
+                    # is not a final command and must never drive actions.
+                    self._final = data.get("transcript", "") or ""
+                    self._accept_transcript = False
                     if _REALTIME_STT_DEBUG:
                         print()
                     self._done.set()
 
-                elif t == "error":
+                elif t in {"error", "conversation.item.input_audio_transcription.failed"}:
                     msg = (data.get("error", {}) or {}).get("message", "Realtime error")
                     self._err = RuntimeError(msg)
+                    self._opened.clear()
+                    self._accept_transcript = False
                     if _REALTIME_STT_DEBUG:
                         print()
                     self._done.set()
 
             except Exception as e:
                 self._err = e
+                self._opened.clear()
                 if _REALTIME_STT_DEBUG:
                     print()
                 self._done.set()
@@ -147,13 +177,17 @@ class RealtimeSTTStreamer:
         def on_error(ws, e):
             if ws is not self._ws:
                 return
-            self._err = e
+            self._err = e if isinstance(e, Exception) else RuntimeError(str(e))
+            self._opened.clear()
             self._done.set()
 
         def on_close(ws, _status_code, _msg):
             if ws is not self._ws:
                 return
+            self._opened.clear()
+            self._accept_transcript = False
             if not self._done.is_set():
+                self._err = ConnectionError("Realtime WebSocket closed before a final transcript.")
                 self._done.set()
 
         self._ws = websocket.WebSocketApp(
@@ -173,6 +207,10 @@ class RealtimeSTTStreamer:
         self._ws_thread.start()
 
         if not self._opened.wait(5.0):
+            error = self._err
+            self.close()
+            if error is not None:
+                raise RuntimeError(f"Realtime WS could not open: {error}") from error
             raise TimeoutError("Realtime WS did not open within 5 seconds.")
 
     @property
@@ -180,59 +218,31 @@ class RealtimeSTTStreamer:
         return self._ws is not None and self._opened.is_set()
 
     def _ensure_connected(self) -> None:
-        """Reconnect the WebSocket if it has dropped since the last turn.
-
-        Carefully tears down the old WS and its sender thread before
-        starting a new session, so stale callbacks from the dying socket
-        cannot poison state for the next turn (audit BUG-9):
-
-        1. Clear ``self._ws`` first so the now-stale ``on_close`` /
-           ``on_error`` callbacks short-circuit (they all check
-           ``ws is self._ws``).
-        2. Signal the OLD sender thread by pushing ``None`` onto its
-           queue *before* we replace ``self._send_q``.
-        3. Close the old WS and join the run_forever thread so its
-           callbacks actually drain.
-        """
+        """Reconnect only between turns; start retires the old socket first."""
         if self._is_connected:
             return
-        print("[REALTIME_STT] WebSocket dropped — reconnecting...")
-        old_ws = self._ws
-        old_thread = self._ws_thread
-        old_send_q = self._send_q
-        self._ws = None
-        self._ws_thread = None
-        try:
-            old_send_q.put_nowait(None)
-        except Exception:
-            pass
-        try:
-            if old_ws:
-                old_ws.close()
-        except Exception:
-            pass
-        if old_thread is not None and old_thread.is_alive():
-            try:
-                old_thread.join(timeout=2.0)
-            except Exception:
-                pass
-        self._opened.clear()
-        self._done.clear()
-        self._err = None
-        self._send_q = queue.Queue()
+        print("[REALTIME_STT] Connecting a transcription session...")
         self.start()
 
     def begin_turn(self) -> None:
+        if self._in_turn:
+            # A capture can be cancelled before commit. Its buffered server
+            # audio belongs to that abandoned turn, never to this next one.
+            self.close()
+        self._ensure_connected()
         self._partial = ""
         self._final = None
         self._err = None
         self._done.clear()
         self._in_turn = True
-        self._ensure_connected()
+        self._accept_transcript = True
+        self._pending_item_id = None
 
     def append_frame_16k(self, frame_16k_int16: np.ndarray) -> None:
         if not self._in_turn:
             return
+        if not self._is_connected:
+            raise ConnectionError(f"Realtime microphone stream disconnected: {self._err or 'connection closed'}")
 
         frame_24k = _resample_16k_to_24k_pcm16(frame_16k_int16)
         if frame_24k.size == 0:
@@ -244,25 +254,46 @@ class RealtimeSTTStreamer:
     def commit_and_wait_final(self) -> str:
         if not self._in_turn:
             return ""
+        if not self._is_connected:
+            self._in_turn = False
+            raise ConnectionError(f"Realtime STT disconnected: {self._err or 'connection closed'}")
 
         self._send_q.put(json.dumps({"type": "input_audio_buffer.commit"}))
         self._in_turn = False
 
         if not self._done.wait(self.timeout_s):
+            # Retire this session so a delayed result cannot complete the next
+            # turn, and queued audio is never replayed after reconnection.
+            self.close()
             raise TimeoutError(f"Timed out waiting for transcription after {self.timeout_s} seconds.")
 
         if self._err:
             raise RuntimeError(f"Realtime STT failed: {self._err}")
 
-        return self._final or self._partial or ""
+        if self._final is None:
+            raise RuntimeError("Realtime STT ended without a final transcript.")
+        return self._final
 
     def close(self) -> None:
+        old_ws, old_thread, old_sender = self._ws, self._ws_thread, self._sender_thread
+        self._ws = None
+        self._ws_thread = None
+        self._sender_thread = None
+        self._opened.clear()
+        self._in_turn = False
+        self._accept_transcript = False
+        if not self._done.is_set():
+            self._err = ConnectionError("Realtime STT session closed before a final transcript.")
+            self._done.set()
         try:
             self._send_q.put(None)
         except Exception:
             pass
         try:
-            if self._ws:
-                self._ws.close()
+            if old_ws:
+                old_ws.close()
         except Exception:
             pass
+        for thread in (old_thread, old_sender):
+            if thread is not None and thread is not threading.current_thread() and thread.is_alive():
+                thread.join(timeout=0.2)

@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import os
+from functools import wraps
 import subprocess
 import threading
 import time
@@ -10,6 +12,7 @@ import urllib.request
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
 import re
+from brains.ollama_http import normalize_ollama_host, is_loopback_host, open_ollama
 
 if TYPE_CHECKING:
     from brains.chat import ChatResult
@@ -30,12 +33,46 @@ class OllamaConfig:
     think: bool = False
     max_image_side: int = 0  # vision_chat downscales larger images; 0 = send as-is
 
+    def __post_init__(self):
+        object.__setattr__(self, "host", normalize_ollama_host(self.host))
+
+
+def _retry_runner_startup(function):
+    """Retry one crashed model load, never replay speech already emitted."""
+    @wraps(function)
+    def call(cfg, *args, **kwargs):
+        emitted = False
+        callback = kwargs.get("on_sentence")
+        if callback is not None:
+            def tracked(sentence):
+                nonlocal emitted
+                emitted = True
+                return callback(sentence)
+            kwargs["on_sentence"] = tracked
+        for attempt in range(2):
+            try:
+                # A cancelled/failed request may still have loaded the model.
+                # Shutdown must attempt unloading it even without a response.
+                _UNLOADED_MODELS.discard((cfg.host, cfg.model))
+                return function(cfg, *args, **kwargs)
+            except RuntimeError as error:
+                message = str(error).lower()
+                startup_failure = "shared object initialization failed" in message and (
+                    "ollama http 500" in message or "ollama vision http 500" in message or "ollama error:" in message
+                )
+                if attempt or emitted or not startup_failure:
+                    raise
+                _health_cache_clear(cfg.host)
+                print(f"[OLLAMA] CUDA runner initialization failed at {cfg.host}; retrying model load once on the same GPU backend.")
+                time.sleep(0.25)
+    return call
+
 
 def _healthcheck(cfg: OllamaConfig, timeout_s: float = 1.0) -> bool:
     try:
         url = cfg.host.rstrip("/") + "/api/tags"
         req = urllib.request.Request(url, method="GET")
-        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+        with open_ollama(req, timeout=timeout_s) as resp:
             return resp.status == 200
     except Exception:
         return False
@@ -48,6 +85,7 @@ def _healthcheck(cfg: OllamaConfig, timeout_s: float = 1.0) -> bool:
 _HEALTH_CACHE_TTL_S = 30.0
 _health_cache_lock = threading.Lock()
 _health_cache: dict[str, float] = {}  # host -> expiry epoch (positive entries only)
+_startup_lock = threading.Lock()
 
 
 def _health_cache_hit(host: str) -> bool:
@@ -76,10 +114,17 @@ def touch_server_alive(cfg: OllamaConfig) -> None:
     rest of the process lifetime — see audit BUG-2.
     """
     _health_cache_set(cfg.host)
-    _UNLOADED_MODELS.discard(cfg.model)
+    _UNLOADED_MODELS.discard((cfg.host, cfg.model))
 
 
 def ensure_server_running(cfg: OllamaConfig) -> None:
+    if _health_cache_hit(cfg.host):
+        return
+    with _startup_lock:
+        _ensure_server_running(cfg)
+
+
+def _ensure_server_running(cfg: OllamaConfig) -> None:
     if _health_cache_hit(cfg.host):
         return
     if _healthcheck(cfg):
@@ -88,6 +133,8 @@ def ensure_server_running(cfg: OllamaConfig) -> None:
     _health_cache_clear(cfg.host)
     if not cfg.auto_start:
         raise RuntimeError("[OLLAMA] Not running and auto-start disabled.")
+    if not is_loopback_host(cfg.host):
+        raise RuntimeError(f"Ollama endpoint {cfg.host} is unavailable; automatic startup is only supported for loopback hosts.")
 
     print("\n[OLLAMA] Not running — starting Ollama server...")
     try:
@@ -95,6 +142,7 @@ def ensure_server_running(cfg: OllamaConfig) -> None:
             ["ollama", "serve"],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
+            env={**os.environ, "OLLAMA_HOST": cfg.host},
             creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
             | getattr(subprocess, "DETACHED_PROCESS", 0),
         )
@@ -118,14 +166,17 @@ def ensure_model_pulled(cfg: OllamaConfig) -> None:
     if not cfg.auto_pull:
         return
     try:
-        out = subprocess.check_output(["ollama", "list"], text=True, stderr=subprocess.DEVNULL)
-        if cfg.model.lower() in out.lower():
+        out = subprocess.check_output(["ollama", "list"], text=True, stderr=subprocess.DEVNULL,
+                                      env={**os.environ, "OLLAMA_HOST": cfg.host})
+        installed = {line.split()[0].lower() for line in out.splitlines()[1:] if line.split()}
+        wanted = cfg.model.lower()
+        if wanted in installed or (":" not in wanted and f"{wanted}:latest" in installed):
             return
     except Exception:
         pass
 
     print(f"\n[OLLAMA] Model '{cfg.model}' not found — pulling (can take a while)...")
-    subprocess.check_call(["ollama", "pull", cfg.model])
+    subprocess.check_call(["ollama", "pull", cfg.model], env={**os.environ, "OLLAMA_HOST": cfg.host})
     print("[OLLAMA] Pull complete.")
 
 
@@ -160,11 +211,14 @@ def _build_options(cfg: OllamaConfig) -> dict:
     return opts
 
 
+@_retry_runner_startup
 def chat(
     cfg: OllamaConfig,
     user_text: str,
     system_prompt: str,
     timeout_s: float = 60.0,
+    *,
+    cancel_event: Optional[threading.Event] = None,
 ) -> str:
     url = cfg.host.rstrip("/") + "/api/chat"
     payload = {
@@ -189,8 +243,9 @@ def chat(
         headers={"Content-Type": "application/json"},
         method="POST",
     )
+    request_kwargs = {"cancel_events": (cancel_event,)} if cancel_event is not None else {}
     try:
-        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+        with open_ollama(req, timeout=timeout_s, **request_kwargs) as resp:
             raw = resp.read().decode("utf-8")
             j = json.loads(raw)
             msg = (j.get("message") or {}).get("content") or ""
@@ -204,8 +259,14 @@ def chat(
             pass
         _health_cache_clear(cfg.host)
         raise RuntimeError(f"Ollama HTTP {e.code}: {body or e.reason}") from e
+    except OSError:
+        # Refused or dropped: Ollama went away. Forget "it answered a moment ago", so the next
+        # call checks (and restarts it) instead of failing the same way for half a minute.
+        _health_cache_clear(cfg.host)
+        raise
 
 
+@_retry_runner_startup
 def chat_stream(
     cfg: OllamaConfig,
     user_text: str,
@@ -262,7 +323,7 @@ def chat_stream(
     splitter = streaming_sentences(_emit, first_sentence_min_chars) if on_sentence else None
 
     try:
-        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+        with open_ollama(req, timeout=timeout_s) as resp:
             for raw_line in resp:
                 line = raw_line.decode("utf-8", errors="ignore").strip()
                 if not line:
@@ -272,6 +333,8 @@ def chat_stream(
                 except json.JSONDecodeError:
                     continue
 
+                if chunk.get("error"):
+                    raise RuntimeError(f"Ollama error: {chunk['error']}")
                 token = (chunk.get("message") or {}).get("content") or ""
                 if not token:
                     if chunk.get("done"):
@@ -296,6 +359,11 @@ def chat_stream(
             pass
         _health_cache_clear(cfg.host)
         raise RuntimeError(f"Ollama HTTP {e.code}: {body or e.reason}") from e
+    except OSError:
+        # Refused or dropped: Ollama went away. Forget "it answered a moment ago", so the next
+        # call checks (and restarts it) instead of failing the same way for half a minute.
+        _health_cache_clear(cfg.host)
+        raise
 
     touch_server_alive(cfg)
     if splitter is not None:
@@ -332,6 +400,7 @@ def _to_ollama_messages(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return out
 
 
+@_retry_runner_startup
 def chat_messages(
     cfg: OllamaConfig,
     messages: List[Dict[str, Any]],
@@ -344,6 +413,9 @@ def chat_messages(
     """Multi-turn chat with optional native tool calling, streamed sentence by sentence."""
     from brains.chat import ChatResult, ToolCallRequest
     from brains.stream_split import streaming_sentences
+    from brains.context_budget import fit_chat_history
+
+    messages = fit_chat_history(messages, tools, cfg.num_ctx)
 
     payload: Dict[str, Any] = {
         "model": cfg.model,
@@ -373,7 +445,7 @@ def chat_messages(
     t_first = 0.0
     stats: Dict[str, Any] = {}
     try:
-        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+        with open_ollama(req, timeout=timeout_s) as resp:
             for raw_line in resp:
                 line = raw_line.decode("utf-8", errors="ignore").strip()
                 if not line:
@@ -416,8 +488,17 @@ def chat_messages(
             pass
         _health_cache_clear(cfg.host)
         raise RuntimeError(f"Ollama HTTP {e.code}: {body or e.reason}") from e
+    except OSError:
+        # Refused or dropped: Ollama went away. Forget "it answered a moment ago", so the next
+        # call checks (and restarts it) instead of failing the same way for half a minute.
+        _health_cache_clear(cfg.host)
+        raise
 
     touch_server_alive(cfg)
+    if not stats:
+        # A clean TCP EOF is not necessarily a completed model response.
+        # Keep emitted text but make this failure visible to the caller.
+        print("[CHAT] incomplete stream: missing final done record")
     if splitter is not None:
         splitter.flush()
 
@@ -437,9 +518,15 @@ def chat_messages(
     print(
         f"[CHAT] local {first}done {time.perf_counter() - t0:.2f}s "
         f"(prompt {stats.get('prompt_eval_count', '?')} tok / {prompt_eval:.2f}s) "
-        f"tool_calls={[c.name for c in calls]}"
+        f"tool_calls={[c.name for c in calls]} "
+        f"finish={stats.get('done_reason', 'stop' if stats else 'incomplete')} "
+        f"generated={stats.get('eval_count', '?')} ctx={cfg.num_ctx or 'model-default'}"
     )
-    return ChatResult(content=content.strip(), tool_calls=calls)
+    return ChatResult(
+        content=content.strip(), tool_calls=calls,
+        finish_reason=str(stats.get("done_reason") or ("stop" if stats else "incomplete")),
+        usage={key: stats[key] for key in ("prompt_eval_count", "eval_count") if key in stats},
+    )
 
 
 def encode_image_b64(image_path: str, max_side: int) -> str:
@@ -463,12 +550,15 @@ def encode_image_b64(image_path: str, max_side: int) -> str:
         return base64.b64encode(f.read()).decode("utf-8")
 
 
+@_retry_runner_startup
 def vision_chat(
     cfg: OllamaConfig,
     image_path: str,
     prompt: str,
     *,
     timeout_s: float = 60.0,
+    cancel_event: Optional[threading.Event] = None,
+    stop_event: Optional[threading.Event] = None,
 ) -> str:
     """Send an image + prompt to an Ollama multimodal model for analysis.
 
@@ -504,7 +594,7 @@ def vision_chat(
         method="POST",
     )
     try:
-        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+        with open_ollama(req, timeout=timeout_s, cancel_events=(cancel_event, stop_event)) as resp:
             raw = resp.read().decode("utf-8")
             j = json.loads(raw)
             msg = (j.get("message") or {}).get("content") or ""
@@ -533,16 +623,19 @@ def unload_model(cfg: OllamaConfig) -> None:
     Unload the model from Ollama (frees VRAM) without stopping the Ollama server.
     Equivalent to running: `ollama stop <model>`
     """
-    if cfg.model in _UNLOADED_MODELS:
+    key = (cfg.host, cfg.model)
+    if key in _UNLOADED_MODELS:
         return
     try:
         subprocess.check_call(
             ["ollama", "stop", cfg.model],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
+            env={**os.environ, "OLLAMA_HOST": cfg.host},
+            timeout=10.0,
         )
         print(f"[OLLAMA] Unloaded model '{cfg.model}'.")
-        _UNLOADED_MODELS.add(cfg.model)
+        _UNLOADED_MODELS.add(key)
     except FileNotFoundError:
         # If ollama isn't on PATH, just skip
         print("[OLLAMA] Could not unload model (ollama not found on PATH).")

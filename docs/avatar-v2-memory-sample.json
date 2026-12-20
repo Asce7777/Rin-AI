@@ -1,0 +1,163 @@
+{
+  "duration_s": 90.1,
+  "samples": [
+    {
+      "elapsed_s": 0.0,
+      "host_pid": 33736,
+      "rss_mib": 837.2,
+      "host_rss_mib": 260.3,
+      "processes": 2,
+      "fps": 60.0
+    },
+    {
+      "elapsed_s": 5.0,
+      "host_pid": 33736,
+      "rss_mib": 837.4,
+      "host_rss_mib": 260.4,
+      "processes": 2,
+      "fps": 60.0
+    },
+    {
+      "elapsed_s": 10.0,
+      "host_pid": 33736,
+      "rss_mib": 837.1,
+      "host_rss_mib": 260.5,
+      "processes": 2,
+      "fps": 60.0
+    },
+    {
+      "elapsed_s": 15.0,
+      "host_pid": 33736,
+      "rss_mib": 838.2,
+      "host_rss_mib": 260.5,
+      "processes": 2,
+      "fps": 60.0
+    },
+    {
+      "elapsed_s": 20.0,
+      "host_pid": 33736,
+      "rss_mib": 838.1,
+      "host_rss_mib": 260.5,
+      "processes": 2,
+      "fps": 60.0
+    },
+    {
+      "elapsed_s": 25.0,
+      "host_pid": 33736,
+      "rss_mib": 838.3,
+      "host_rss_mib": 260.5,
+      "processes": 2,
+      "fps": 60.0
+    },
+    {
+      "elapsed_s": 30.1,
+      "host_pid": 33736,
+      "rss_mib": 837.8,
+      "host_rss_mib": 260.5,
+      "processes": 2,
+      "fps": 60.0
+    },
+    {
+      "elapsed_s": 35.1,
+      "host_pid": 33736,
+      "rss_mib": 838.0,
+      "host_rss_mib": 260.6,
+      "processes": 2,
+      "fps": 60.0
+    },
+    {
+      "elapsed_s": 40.1,
+      "host_pid": 33736,
+      "rss_mib": 837.9,
+      "host_rss_mib": 260.6,
+      "processes": 2,
+      "fps": 60.0
+    },
+    {
+      "elapsed_s": 45.1,
+      "host_pid": 33736,
+      "rss_mib": 838.1,
+      "host_rss_mib": 260.9,
+      "processes": 2,
+      "fps": 60.0
+    },
+    {
+      "elapsed_s": 50.1,
+      "host_pid": 33736,
+      "rss_mib": 838.5,
+      "host_rss_mib": 260.9,
+      "processes": 2,
+      "fps": 60.0
+    },
+    {
+      "elapsed_s": 55.1,
+      "host_pid": 33736,
+      "rss_mib": 837.8,
+      "host_rss_mib": 260.9,
+      "processes": 2,
+      "fps": 60.0
+    },
+    {
+      "elapsed_s": 60.1,
+      "host_pid": 33736,
+      "rss_mib": 838.4,
+      "host_rss_mib": 260.9,
+      "processes": 2,
+      "fps": 60.0
+    },
+    {
+      "elapsed_s": 65.1,
+      "host_pid": 33736,
+      "rss_mib": 838.2,
+      "host_rss_mib": 260.9,
+      "processes": 2,
+      "fps": 60.0
+    },
+    {
+      "elapsed_s": 70.1,
+      "host_pid": 33736,
+      "rss_mib": 838.6,
+      "host_rss_mib": 260.9,
+      "processes": 2,
+      "fps": 60.0
+    },
+    {
+      "elapsed_s": 75.1,
+      "host_pid": 33736,
+      "rss_mib": 838.5,
+      "host_rss_mib": 260.9,
+      "processes": 2,
+      "fps": 60.0
+    },
+    {
+      "elapsed_s": 80.1,
+      "host_pid": 33736,
+      "rss_mib": 838.8,
+      "host_rss_mib": 261.0,
+      "processes": 2,
+      "fps": 60.0
+    },
+    {
+      "elapsed_s": 85.1,
+      "host_pid": 33736,
+      "rss_mib": 838.6,
+      "host_rss_mib": 261.0,
+      "processes": 2,
+      "fps": 60.0
+    },
+    {
+      "elapsed_s": 90.1,
+      "host_pid": 33736,
+      "rss_mib": 838.8,
+      "host_rss_mib": 261.0,
+      "processes": 2,
+      "fps": 60.0
+    }
+  ],
+  "rss_range_mib": [
+    837.1,
+    838.8
+  ],
+  "end_minus_start_mib": 1.6,
+  "note": "Read-only 90-second desktop-host sample. System RSS includes observed WebEngine descendants. Not a VRAM measurement or proof about longer sessions."
+}

@@ -77,6 +77,22 @@ class TestSweepScreenshots:
         assert deleted == 0
         assert (tmp_path / "screen_old.png").exists()
 
+    def test_on_demand_screenshots_are_swept_too(self, tmp_path):
+        # analyze_screenshot saves screenshot_<utc>.png, not screen_<ms>.png.
+        from tools.builtins import _default_screenshot_path
+
+        assert Path(_default_screenshot_path()).name.startswith("screenshot_")
+        _make_file(tmp_path / "screenshot_20260101_120000.png", age_days=10)
+        _make_file(tmp_path / "screenshot_20261201_120000.png", age_days=1)
+        _make_file(tmp_path / "screen_1.png", age_days=2)
+        _make_file(tmp_path / "screenshots_notes.png", age_days=10)
+        assert retention.sweep_screenshots(directory=str(tmp_path), max_age_days=7, max_files=100) == 1
+        assert not (tmp_path / "screenshot_20260101_120000.png").exists()
+        assert (tmp_path / "screenshots_notes.png").exists()
+        # The count cap covers both kinds together, oldest first.
+        assert retention.sweep_screenshots(directory=str(tmp_path), max_age_days=7, max_files=1) == 1
+        assert sorted(p.name for p in tmp_path.glob("scr*_*.png")) == ["screenshot_20261201_120000.png", "screenshots_notes.png"]
+
 
 # ---------------------------------------------------------------------------
 # sweep_training_conversations

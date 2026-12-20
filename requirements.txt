@@ -4,6 +4,7 @@ sounddevice
 webrtcvad
 soundfile
 librosa
+scipy
 
 # Cloud + WebSocket plumbing
 websocket-client
@@ -18,12 +19,6 @@ azure-cognitiveservices-speech
 
 # Wake-word
 openwakeword
-
-# Google APIs (used by tools/builtins for calendar / search / gmail)
-google-api-python-client
-google-auth
-google-auth-oauthlib
-google-auth-httplib2
 
 # Screenshot + image hashing for screen awareness
 mss
@@ -56,8 +51,17 @@ discord-ext-voice-recv
 # Music tool
 yt-dlp
 
+# PC awareness and control (vitals, exact volume) and weather / web page reading.
+# All three were already installed here as dependencies of other packages.
+psutil
+comtypes
+requests
+
 # Tests
 pytest
+
+# Explicit local resume PDF import for job-application preparation
+pypdf>=7,<8
 
 # RVC voice conversion (optional, install when ready for custom voice)
 # fairseq
@@ -78,5 +82,4 @@ pytest
 # reproducibility.
 # --index-url https://download.pytorch.org/whl/nightly/cu130
 # torch==2.11.0.dev20260127+cu130
-# torchvision==0.25.0.dev20260127+cu130
 # torchaudio==2.11.0.dev20260127+cu130

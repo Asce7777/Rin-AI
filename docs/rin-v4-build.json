@@ -1,0 +1,97 @@
+{
+  "source": "assets/rin/blender/production-v3/rin-authoring-v3.blend",
+  "runtime_asset": "assets/rin/blender/production-v4/rin-full-quality-v4.glb",
+  "authoring_master": "assets/rin/blender/production-v4/rin-full-quality-v4.blend",
+  "triangles_before": 1269332,
+  "triangles_after": 1269332,
+  "parts": {
+    "Rin_Body_v4": 567793,
+    "Rin_Face_v4": 13453,
+    "Rin_Hair_v4": 320320,
+    "Rin_Jacket_v4": 367766
+  },
+  "deform_bones": 56,
+  "finger_weights": {
+    "Index1.L": 799,
+    "Index2.L": 853,
+    "Index3.L": 603,
+    "Middle1.L": 1215,
+    "Middle2.L": 1438,
+    "Middle3.L": 698,
+    "Ring1.L": 1021,
+    "Ring2.L": 1322,
+    "Ring3.L": 782,
+    "Little1.L": 358,
+    "Little2.L": 504,
+    "Little3.L": 419,
+    "Thumb1.L": 965,
+    "Thumb2.L": 1200,
+    "Thumb3.L": 718,
+    "Index1.R": 962,
+    "Index2.R": 1064,
+    "Index3.R": 664,
+    "Middle1.R": 1092,
+    "Middle2.R": 1294,
+    "Middle3.R": 743,
+    "Ring1.R": 1018,
+    "Ring2.R": 1247,
+    "Ring3.R": 783,
+    "Little1.R": 283,
+    "Little2.R": 466,
+    "Little3.R": 395,
+    "Thumb1.R": 980,
+    "Thumb2.R": 1280,
+    "Thumb3.R": 755
+  },
+  "baked_actions": [
+    {
+      "name": "Rin_Idle",
+      "samples": 157,
+      "max_joint_conversion_error_m": 2.718543836067475e-06
+    },
+    {
+      "name": "Rin_Walk",
+      "samples": 34,
+      "max_joint_conversion_error_m": 9.285408064833292e-06
+    },
+    {
+      "name": "Rin_Run",
+      "samples": 21,
+      "max_joint_conversion_error_m": 8.972074181487894e-06
+    },
+    {
+      "name": "Rin_Wave",
+      "samples": 121,
+      "max_joint_conversion_error_m": 2.192016019164827e-06
+    }
+  ],
+  "morph_targets": [
+    "JawOpen",
+    "Smile",
+    "Concern",
+    "BrowRaise",
+    "BlinkLeft",
+    "BlinkRight"
+  ],
+  "images": {
+    "Image_0": [
+      8192,
+      8192
+    ],
+    "Image_1": [
+      4096,
+      4096
+    ],
+    "Image_2": [
+      4096,
+      4096
+    ],
+    "Rin_Face_Retouch_v2": [
+      2048,
+      2048
+    ]
+  },
+  "bytes": 103398900,
+  "sha256": "2e41f78ca18e8a9e9aa5e1c99b8aa09fc63ab5fb7f29c84eb83153f8410bd31e",
+  "build_seconds": 39.61
+}

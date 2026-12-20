@@ -38,6 +38,31 @@ def _unused_brain(*_a, **_k):
     raise AssertionError("this backend should not be called")
 
 
+def test_early_runtime_reply_is_printed_once(tmp_path, capsys):
+    result, _, _ = _turn(tmp_path, text="What's my STT mode?", brain=FakeBrain())
+    output = capsys.readouterr().out
+    assert result.reply in output
+    assert output.count("RIN (") == 1
+
+
+def test_desktop_avatar_is_not_advertised_to_a_discord_conversation(tmp_path, monkeypatch):
+    monkeypatch.setenv("RIN_AVATAR_ENABLED", "1")
+    brain = FakeBrain(ChatResult(content="Hello."))
+    state = RuntimeState(user_id="u-agent-avatar-discord", stt_mode="local", chat_mode="local", reminder_surface="discord:123")
+    _turn(tmp_path, text="Hello there", brain=brain, tool_executor=_executor(tmp_path), allow_tools=True, state=state)
+    assert "avatar_control" not in {spec["function"]["name"] for spec in brain.calls[0]["tools"]}
+
+
+@pytest.mark.parametrize("reason", ["length", "incomplete"])
+def test_incomplete_generation_is_visible_without_executing_partial_tools(tmp_path, reason):
+    brain = FakeBrain(ChatResult("I was explaining", [ToolCallRequest("c1", "open_url", {"url": "https://example.com"})],
+                                 finish_reason=reason))
+    result, _, spoken = _turn(tmp_path, text="Hello there", brain=brain)
+    assert not result.actions_executed
+    assert "cut short" in result.reply
+    assert any("cut short" in piece for piece in spoken)
+
+
 def _knobs(*, fallback_to_cloud: bool = False):
     from brains.orchestrator import BrainKnobs
     return BrainKnobs(
@@ -77,8 +102,8 @@ class FakeExpert:
 
 
 def _turn(tmp_path, *, text, brain, user_id="u-agent", tool_executor=None, allow_tools=False,
-          openai=_unused_brain, knobs=None, expert=None, chat_mode="local"):
-    state = RuntimeState(user_id=user_id, stt_mode="local", chat_mode=chat_mode)
+          openai=_unused_brain, knobs=None, expert=None, chat_mode="local", state=None, nlu_actions=()):
+    state = state or RuntimeState(user_id=user_id, stt_mode="local", chat_mode=chat_mode)
     spoken: List[str] = []
     actions: List[Dict[str, Any]] = []
 
@@ -99,7 +124,7 @@ def _turn(tmp_path, *, text, brain, user_id="u-agent", tool_executor=None, allow
         tts=None,
         allow_tools_for_user=lambda _uid: allow_tools,
         allow_voice_enroll=False,
-        nlu_result=NLUResult(trace_id="t", actions=[], residual_text="", confidence=0.9),
+        nlu_result=NLUResult(trace_id="t", actions=list(nlu_actions), residual_text="", confidence=0.9),
         on_sentence=spoken.append,
         chat_callers=ChatCallers(local=brain, openai=openai, expert=expert),
     )
@@ -184,8 +209,8 @@ def test_announcing_a_lookup_without_a_tool_call_gets_nudged(tmp_path):
 
     result, _, spoken = _turn(tmp_path, text="what's in note.txt?", brain=brain, tool_executor=ex, allow_tools=True)
 
-    assert result.reply == "Let me check that file. It says pineapple."
-    assert spoken == ["Let me check that file.", "It says pineapple."]
+    assert result.reply == "It says pineapple."
+    assert spoken == ["It says pineapple."]
     assert brain.calls[1]["messages"][-1]["content"].startswith("(Go ahead")
 
 
@@ -213,7 +238,7 @@ def test_speakers_without_tool_access_get_no_tools(tmp_path):
     assert "can't take actions for this speaker" in brain.calls[0]["messages"][-1]["content"]
 
 
-def test_tool_rounds_are_capped_and_the_last_call_must_answer(tmp_path):
+def test_tool_rounds_are_capped_but_final_round_can_still_act(tmp_path):
     ex = _executor(tmp_path)
     (tmp_path / "rin_workspace" / "a.txt").write_text("a", encoding="utf-8")
     loop_call = ChatResult(content="", tool_calls=[ToolCallRequest("c", "read_file", {"path": "a.txt"})])
@@ -222,22 +247,51 @@ def test_tool_rounds_are_capped_and_the_last_call_must_answer(tmp_path):
     result, _, _ = _turn(tmp_path, text="dig through my files", brain=brain, tool_executor=ex, allow_tools=True)
 
     assert result.reply == "Here's what I found."
-    assert [c["tools"] is None for c in brain.calls] == [False, False, False, True]
+    assert len(brain.calls) == 4
+    assert all(c["tools"] is not None for c in brain.calls)
 
 
-def test_simple_tools_skip_the_second_model_pass(tmp_path, monkeypatch):
+def test_simple_tools_report_their_result_back_to_the_model(tmp_path, monkeypatch):
     monkeypatch.setattr("tools.builtins.webbrowser.open", lambda *_a, **_k: True)
     monkeypatch.setattr("runtime.text_turn._post_brain.TOOLS_CONFIRM_OPEN_URL", False)
-    brain = FakeBrain(ChatResult(
-        content="", tool_calls=[ToolCallRequest("c", "open_url", {"url": "https://www.youtube.com"})],
-    ))
+    brain = FakeBrain(
+        ChatResult(content="", tool_calls=[ToolCallRequest("c", "open_url", {"url": "https://www.youtube.com"})]),
+        ChatResult(content="Opened youtube.com."),
+    )
 
     result, _, spoken = _turn(tmp_path, text="open youtube", brain=brain,
                               tool_executor=_executor(tmp_path), allow_tools=True)
 
     assert result.reply == "Opened youtube.com."
     assert spoken == ["Opened youtube.com."]
-    assert len(brain.calls) == 1
+    assert len(brain.calls) == 2
+    assert "Opened youtube.com" in brain.calls[1]["messages"][-1]["content"]
+
+
+def test_simple_tool_preamble_is_followed_by_the_actual_result(tmp_path, monkeypatch):
+    monkeypatch.setattr("tools.builtins.webbrowser.open", lambda *_a, **_k: True)
+    monkeypatch.setattr("runtime.text_turn._post_brain.TOOLS_CONFIRM_OPEN_URL", False)
+    brain = FakeBrain(
+        ChatResult(content="I'll open that for you.", tool_calls=[ToolCallRequest("c", "open_url", {"url": "https://www.youtube.com"})]),
+        ChatResult(content="Opened youtube.com."),
+    )
+    result, _, spoken = _turn(tmp_path, text="open youtube", brain=brain,
+                              tool_executor=_executor(tmp_path), allow_tools=True)
+    assert result.reply == "Opened youtube.com."
+    assert spoken[-1] == "Opened youtube.com."
+    assert len(brain.calls) == 2
+
+
+def test_an_empty_expert_answer_is_reported_as_unavailable(tmp_path):
+    brain = FakeBrain(
+        ChatResult(content="", tool_calls=[ToolCallRequest("c", "ask_expert", {"question": "q"})]),
+        ChatResult(content="My expert couldn't answer that."),
+    )
+    result, _, _ = _turn(tmp_path, text="hard question", brain=brain, expert=FakeExpert(answer="  "))
+    action = next(a for a in result.actions_executed if a.get("type") == "TOOL_CALL")
+    assert not action["success"]
+    assert action["error"] == "expert_unavailable"
+    assert "ERROR:" in brain.calls[1]["messages"][-1]["content"]
 
 
 def test_hard_questions_go_to_the_expert_and_come_back_in_rins_voice(tmp_path):
@@ -322,6 +376,34 @@ def test_big_files_lead_with_lines_relevant_to_the_question():
     text = format_tool_result(res, question="Check config.py: what's the default local model name?")
     assert "421: LOCAL_MODEL_NAME" in text
     assert text.index("421: LOCAL_MODEL_NAME") < text.index("Start of the file")
+
+
+@pytest.mark.parametrize("error", ["invalid_type:level", "missing_required:rows[0].count"])
+def test_argument_errors_reach_the_model_with_the_code_and_path(error):
+    from runtime.text_turn._natural_tool import friendly_tool_error
+
+    text = format_tool_result(ToolResult(tool_name="system_volume", success=False, error=error))
+    assert text.startswith(f"ERROR: {error}")
+    # What the user is told is unchanged: no codes read aloud.
+    assert error not in friendly_tool_error("system_volume", error)
+    other = format_tool_result(ToolResult(tool_name="read_file", success=False, error="not_found"))
+    assert other == "ERROR: " + friendly_tool_error("read_file", "not_found")
+
+
+def test_delete_is_neither_offered_nor_confirmed_while_deleting_is_off(tmp_path):
+    ex = _executor(tmp_path)
+    note = tmp_path / "rin_workspace" / "note.txt"
+    note.write_text("keep me", encoding="utf-8")
+    brain = FakeBrain(
+        ChatResult(content="", tool_calls=[ToolCallRequest("d", "delete_file", {"path": "note.txt"})]),
+        ChatResult(content="I can't delete files right now."),
+    )
+    result, state, _ = _turn(tmp_path, text="Tidy up that old note for me", brain=brain,
+                             tool_executor=ex, allow_tools=True)
+    assert "delete_file" not in {spec["function"]["name"] for spec in brain.calls[0]["tools"]}
+    assert state.pending_tool_call is None
+    assert result.reply == "I can't delete files right now."
+    assert note.exists()
 
 
 def test_web_results_keep_titles_snippets_and_urls():

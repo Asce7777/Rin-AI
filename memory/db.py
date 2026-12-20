@@ -221,16 +221,11 @@ class MemoryStoreSQLite:
             return {}
         d = dict(row)
         d["meta"] = json.loads(d.pop("meta_json", "{}") or "{}")
-        d.setdefault("memory_id", d.get("memory_id", ""))
         return d
 
     def _exec(self, sql: str, params: tuple = ()) -> sqlite3.Cursor:
         with self._lock:
             return self._conn.execute(sql, params)
-
-    def _commit(self) -> None:
-        with self._lock:
-            self._conn.commit()
 
     def _rag_upsert(self, obj: Dict[str, Any], user_id: str, mtype: str, key: str) -> None:
         if not RAG_ENABLED or self._embedder_init_failed:
@@ -522,6 +517,8 @@ class MemoryStoreSQLite:
         if emb is None:
             return []
         top_k = top_k if top_k is not None else RAG_TOP_K
+        if top_k <= 0:
+            return []
         min_score = min_score if min_score is not None else RAG_MIN_SCORE
         if self._embed_lock:
             with self._embed_lock:
@@ -542,8 +539,8 @@ class MemoryStoreSQLite:
         placeholders = ",".join("?" * len(hit_ids))
         try:
             rows = self._exec(
-                f"SELECT * FROM memories WHERE memory_id IN ({placeholders})",
-                tuple(hit_ids),
+                f"SELECT * FROM memories WHERE user_id=? AND status='confirmed' AND memory_id IN ({placeholders})",
+                (user_id, *hit_ids),
             ).fetchall()
         except Exception:
             rows = []
@@ -927,6 +924,8 @@ class MemoryStoreSQLite:
         The source user's RAG index is left alone when `keep_source` is
         true, and cleared + rebuilt empty otherwise.
         """
+        if from_user_id == to_user_id:
+            return True
         with self._lock:
             rows = self._conn.execute("SELECT * FROM memories WHERE user_id=?", (from_user_id,)).fetchall()
             for row in rows:

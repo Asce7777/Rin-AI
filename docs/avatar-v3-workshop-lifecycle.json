@@ -1,0 +1,35 @@
+{
+  "open": {
+    "host_pid": 11848,
+    "processes": 3,
+    "rss_mib": 1829.9,
+    "host_rss_mib": 387.4,
+    "fps": 60.0,
+    "error": null
+  },
+  "note": "Application-owned process RSS snapshots around actual workshop open/close; not a VRAM or long-session leak measurement.",
+  "closed": {
+    "host_pid": 11848,
+    "processes": 2,
+    "rss_mib": 1205.0,
+    "host_rss_mib": 352.2,
+    "fps": 60.0,
+    "error": null
+  },
+  "closed_after_reopen": {
+    "host_pid": 11848,
+    "processes": 2,
+    "rss_mib": 1211.7,
+    "host_rss_mib": 359.5,
+    "fps": 59.0,
+    "error": null
+  },
+  "delivery_body_only": {
+    "host_pid": 20376,
+    "processes": 2,
+    "rss_mib": 828.2,
+    "host_rss_mib": 293.8,
+    "fps": null,
+    "error": null
+  }
+}

@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass
-from typing import Optional
 
 from runtime.conversation_manager import EmotionalTone
 
@@ -36,14 +35,14 @@ class UserRelationship:
         # Banter grows with playful/excited interactions
         if tone in {EmotionalTone.PLAYFUL, EmotionalTone.EXCITED}:
             self.banter_level = min(1.0, self.banter_level + 0.03)
-        elif tone in {EmotionalTone.SERIOUS, EmotionalTone.SAD}:
+        elif tone in {EmotionalTone.SERIOUS, EmotionalTone.SAD, EmotionalTone.FRUSTRATED}:
             self.banter_level = max(0.0, self.banter_level - 0.01)
 
         # Trust grows with serious/sad/curious interactions (deeper topics)
         if tone in {EmotionalTone.SERIOUS, EmotionalTone.SAD, EmotionalTone.CURIOUS}:
             self.trust_level = min(1.0, self.trust_level + 0.02)
 
-        # Update dominant tone (weighted recent)
+        # Most recent tone determines whether historical banter is appropriate now.
         self.dominant_tone = tone.name.lower()
 
     def get_relationship_instruction(self) -> str:
@@ -53,15 +52,18 @@ class UserRelationship:
         if self.familiarity < 0.15:
             parts.append("You don't know this person well yet. Be friendly but not overly familiar.")
         elif self.familiarity > 0.6:
-            parts.append("You know this person well. Be casual and reference past interactions naturally.")
+            parts.append("You know this person well. Be casual; reference past interactions only when supplied in context.")
 
-        if self.banter_level > 0.5:
+        serious_now = self.dominant_tone in {"serious", "sad", "frustrated"}
+        if serious_now:
+            parts.append("They may need care or practical help. Set teasing aside when they ask for a serious answer; an explicit invitation to dark humor or banter still matters.")
+        elif self.banter_level > 0.5:
             parts.append("This person enjoys banter — feel free to tease and joke around more.")
         elif self.banter_level > 0.3:
             parts.append("You and this person have a moderately playful dynamic.")
 
         if self.trust_level > 0.5:
-            parts.append("This person has shared personal things with you. Be warm and supportive.")
+            parts.append("Use a warm, supportive tone; don't assume personal disclosures that aren't in context.")
         elif self.trust_level > 0.3:
             parts.append("You have a developing trust with this person.")
 

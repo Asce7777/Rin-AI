@@ -1,0 +1,416 @@
+{
+  "mesh_version": 3,
+  "real_mouse_ledge_release_verified": true,
+  "support_window_closed_fall_verified": true,
+  "ledge_sequence": [
+    {
+      "t": 0.0005,
+      "animation": "sit",
+      "support_point": [
+        1280,
+        445
+      ],
+      "attached": true,
+      "grounded": true
+    },
+    {
+      "t": 8.0145,
+      "animation": "held",
+      "support_point": [
+        1280,
+        465
+      ],
+      "attached": false,
+      "grounded": false
+    },
+    {
+      "t": 8.0301,
+      "animation": "fall",
+      "support_point": [
+        1280,
+        463
+      ],
+      "attached": false,
+      "grounded": false
+    },
+    {
+      "t": 8.3909,
+      "animation": "land",
+      "support_point": [
+        1280,
+        445
+      ],
+      "attached": true,
+      "grounded": true
+    },
+    {
+      "t": 9.0803,
+      "animation": "sit",
+      "support_point": [
+        1280,
+        445
+      ],
+      "attached": true,
+      "grounded": true
+    }
+  ],
+  "window_closure_sequence": [
+    {
+      "t": 0.0005,
+      "animation": "sit",
+      "support_point": [
+        1280,
+        445
+      ],
+      "attached": true,
+      "grounded": true
+    },
+    {
+      "t": 0.0471,
+      "animation": "fall",
+      "support_point": [
+        1280,
+        445
+      ],
+      "attached": false,
+      "grounded": false
+    },
+    {
+      "t": 0.925,
+      "animation": "land",
+      "support_point": [
+        1280,
+        1386
+      ],
+      "attached": false,
+      "grounded": true
+    },
+    {
+      "t": 1.6088,
+      "animation": "sit",
+      "support_point": [
+        1280,
+        1386
+      ],
+      "attached": false,
+      "grounded": true
+    }
+  ],
+  "automatic_custom_rest_spots": 0,
+  "animation_commands_verified": [
+    "celebrate",
+    "climb",
+    "dance",
+    "fall",
+    "floor_sit",
+    "held",
+    "hop",
+    "idle",
+    "inspect",
+    "land",
+    "lie",
+    "lie_kick",
+    "lie_peek",
+    "lie_stretch",
+    "lie_wave",
+    "peek",
+    "pet",
+    "reach",
+    "shrug",
+    "sit",
+    "sit_giggle",
+    "sit_kick",
+    "sit_stretch",
+    "sit_wave",
+    "sleep",
+    "stretch",
+    "walk",
+    "wave",
+    "yawn"
+  ],
+  "synthetic_playback_envelope": {
+    "peak_mouth_open": 0.6499996974874027,
+    "mouth_after_cancel": 0.0,
+    "note": "Local playback-timed envelope; no new Azure synthesis in this check."
+  },
+  "motion_math": {
+    "clips": 29,
+    "bones": 33,
+    "badTracks": [],
+    "seams": {
+      "idle": 7.347880536484578e-19,
+      "walk": 0,
+      "climb": 1.218557314351675e-17,
+      "sit": 7.34730667993462e-19,
+      "lie": 0,
+      "sleep": 0,
+      "dance": 3.1840815520236404e-17,
+      "inspect": 7.34730667993462e-19,
+      "held": 1.9593995856214697e-18,
+      "floor_sit": 7.34730667993462e-19,
+      "fall": 1.469461335986924e-18
+    },
+    "landDuration": 0.68,
+    "landRestContinuity": {
+      "sit": {
+        "distance": 0,
+        "angle": 4.2146848510894035e-08
+      },
+      "lie": {
+        "distance": 1.1102230246251565e-16,
+        "angle": 4.2146848510894035e-08
+      },
+      "floor_sit": {
+        "distance": 5.551115123125783e-17,
+        "angle": 5.960464477539063e-08
+      }
+    },
+    "contacts": {
+      "idle": 0.018373098535697185,
+      "walk": 0.012452435833494535,
+      "climb": 0.07572100384062064,
+      "sit": 0.9086238591214182,
+      "lie": 0.04935469382475899,
+      "sleep": 0.04935469382475899,
+      "wave": 0.018373098535697185,
+      "stretch": 0.018373098535697185,
+      "yawn": 0.018373098535697185,
+      "peek": 0.018373098535697185,
+      "dance": 0.012635009588165158,
+      "celebrate": 0.01400000000000029,
+      "shrug": 0.018373098535697185,
+      "inspect": 0.9086238591214182,
+      "hop": 0.014999999999999958,
+      "reach": 0.018373098535697185,
+      "held": -0.04518368795121597,
+      "sit_wave": 0.9086238591214182,
+      "sit_kick": 0.9086238591214182,
+      "sit_stretch": 0.9086238591214182,
+      "sit_giggle": 0.9086238591214182,
+      "lie_wave": 0.04935469382475899,
+      "lie_kick": 0.0321412892213461,
+      "lie_stretch": 0.05105935259940647,
+      "lie_peek": 0.04935469382475899,
+      "pet": 0.018373098535697185,
+      "floor_sit": 0.04774923941427878,
+      "fall": -0.04196568742734541,
+      "land": 0.9059999999999999
+    },
+    "method": "Actual sculpted body/rig, head expression setter and canvas texture storage stubs; numerical kinematic and exported keyframe checks, plus separate own-renderer pose inspection."
+  },
+  "full_pytest_passed": 1237,
+  "exported_glb_bytes": 20239992,
+  "final_status": {
+    "connected": true,
+    "renderer": "native3d",
+    "model": "Rin Observatory Technician",
+    "error": null,
+    "hotkeys": [],
+    "expressions": [],
+    "animations": [
+      "celebrate",
+      "climb",
+      "dance",
+      "fall",
+      "floor_sit",
+      "held",
+      "hop",
+      "idle",
+      "inspect",
+      "land",
+      "lie",
+      "lie_kick",
+      "lie_peek",
+      "lie_stretch",
+      "lie_wave",
+      "peek",
+      "pet",
+      "reach",
+      "shrug",
+      "sit",
+      "sit_giggle",
+      "sit_kick",
+      "sit_stretch",
+      "sit_wave",
+      "sleep",
+      "stretch",
+      "walk",
+      "wave",
+      "yawn"
+    ],
+    "desktop": {
+      "visible": true,
+      "position": "bottom-right",
+      "height": 440,
+      "monitor": 0,
+      "roam": false,
+      "revision": 3,
+      "receiving": true,
+      "error": null,
+      "animation": "idle",
+      "attached": false,
+      "behavior_reason": "requested",
+      "support_point": [
+        1280,
+        1386
+      ],
+      "visible_ledges": 0,
+      "observed_windows": 5,
+      "renderer": "native3d",
+      "interactive": true,
+      "dragging": false,
+      "custom_rest_spots": 0,
+      "hit_mask_ready": true,
+      "scene_events": true,
+      "mouse_interactions": {
+        "clicks": 0,
+        "pickups": 1,
+        "drops": 1,
+        "menu_opens": 0
+      },
+      "grounded": true,
+      "falling": false,
+      "landing_impact": 0.0,
+      "render_fps": 60.0,
+      "triangles": 464916,
+      "last_drop": {
+        "pose": "sit",
+        "custom_rest_spot": false,
+        "release_point": [
+          1280.0,
+          465.24
+        ],
+        "predicted_landing": [
+          1280.0,
+          445.3333333333333
+        ],
+        "velocity": [
+          0.0,
+          -505.99999999999994
+        ],
+        "falling": true
+      }
+    },
+    "phase": "idle",
+    "expression": "neutral",
+    "gesture": null,
+    "mouth_open": 0.0,
+    "audio_buffer_frames": 0,
+    "host_pid": 35792
+  },
+  "delivery_status": {
+    "connected": true,
+    "renderer": "native3d",
+    "model": "Rin Observatory Technician",
+    "error": null,
+    "hotkeys": [],
+    "expressions": [],
+    "animations": [
+      "celebrate",
+      "climb",
+      "dance",
+      "fall",
+      "floor_sit",
+      "held",
+      "hop",
+      "idle",
+      "inspect",
+      "land",
+      "lie",
+      "lie_kick",
+      "lie_peek",
+      "lie_stretch",
+      "lie_wave",
+      "peek",
+      "pet",
+      "reach",
+      "shrug",
+      "sit",
+      "sit_giggle",
+      "sit_kick",
+      "sit_stretch",
+      "sit_wave",
+      "sleep",
+      "stretch",
+      "walk",
+      "wave",
+      "yawn"
+    ],
+    "desktop": {
+      "visible": true,
+      "position": "bottom-right",
+      "height": 440,
+      "monitor": 0,
+      "roam": true,
+      "revision": 1,
+      "receiving": true,
+      "error": null,
+      "animation": "held",
+      "attached": false,
+      "behavior_reason": "being carried",
+      "support_point": [
+        2255,
+        1371
+      ],
+      "visible_ledges": 0,
+      "observed_windows": 5,
+      "renderer": "native3d",
+      "interactive": true,
+      "dragging": true,
+      "custom_rest_spots": 0,
+      "hit_mask_ready": true,
+      "scene_events": true,
+      "mouse_interactions": {
+        "clicks": 0,
+        "pickups": 1,
+        "drops": 0,
+        "menu_opens": 0
+      },
+      "grounded": false,
+      "falling": false,
+      "landing_impact": 0.0,
+      "render_fps": 60.0,
+      "triangles": 464804
+    },
+    "phase": "idle",
+    "expression": "attentive",
+    "gesture": null,
+    "mouth_open": 0.0,
+    "audio_buffer_frames": 0,
+    "host_pid": 20376
+  },
+  "workshop_reopen_after_disposal_verified": true,
+  "workshop_lifecycle": {
+    "open": {
+      "host_pid": 11848,
+      "processes": 3,
+      "rss_mib": 1829.9,
+      "host_rss_mib": 387.4,
+      "fps": 60.0,
+      "error": null
+    },
+    "note": "Application-owned process RSS snapshots around actual workshop open/close; not a VRAM or long-session leak measurement.",
+    "closed": {
+      "host_pid": 11848,
+      "processes": 2,
+      "rss_mib": 1205.0,
+      "host_rss_mib": 352.2,
+      "fps": 60.0,
+      "error": null
+    },
+    "closed_after_reopen": {
+      "host_pid": 11848,
+      "processes": 2,
+      "rss_mib": 1211.7,
+      "host_rss_mib": 359.5,
+      "fps": 59.0,
+      "error": null
+    }
+  },
+  "source_hashes": {
+    "assets/rin/web/head.js": "e058b331f26924ebf14fe44bdcef8fa1a49241c753d93801ee66c1eb5820b8e0",
+    "assets/rin/web/body.js": "5d99b25f5f922d96394b5b71ccb2480033cbd802999d3abf564246d10800092f",
+    "assets/rin/web/character.js": "ef526b1d404877fae2ec8bea3f455fedf1712768bce2aeb12f146652af05f7ae",
+    "assets/rin/models/rin-technician.glb": "0a4a8f61ccf68342e4ce53d4817fa3763fcf32149817fcaa7ba7176b86e13efc"
+  }
+}

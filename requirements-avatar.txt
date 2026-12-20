@@ -1,0 +1,7 @@
+# Optional desktop body; the voice assistant works without these.
+# Native 3D uses the bundled Qt WebEngine; VTS remains an optional renderer.
+PySide6==6.12.0
+SpoutGL==0.1.1; sys_platform == "win32"
+pywinauto==0.6.9; sys_platform == "win32"
+comtypes==1.4.17; sys_platform == "win32"
+psutil==7.2.2

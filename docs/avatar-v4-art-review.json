@@ -1,0 +1,280 @@
+{
+  "captures": [
+    {
+      "name": "face-front",
+      "path": "assets/rin/design/review-v4/face-front.png",
+      "width": 1140,
+      "height": 1200,
+      "bytes": 747898,
+      "angle": 0,
+      "action": "idle",
+      "expression": "neutral"
+    },
+    {
+      "name": "face-three-quarter",
+      "path": "assets/rin/design/review-v4/face-three-quarter.png",
+      "width": 1140,
+      "height": 1200,
+      "bytes": 733141,
+      "angle": 30,
+      "action": "idle",
+      "expression": "neutral"
+    },
+    {
+      "name": "face-profile",
+      "path": "assets/rin/design/review-v4/face-profile.png",
+      "width": 1140,
+      "height": 1200,
+      "bytes": 588176,
+      "angle": 90,
+      "action": "idle",
+      "expression": "neutral"
+    },
+    {
+      "name": "face-back",
+      "path": "assets/rin/design/review-v4/face-back.png",
+      "width": 1140,
+      "height": 1200,
+      "bytes": 711752,
+      "angle": 180,
+      "action": "idle",
+      "expression": "neutral"
+    },
+    {
+      "name": "body-front",
+      "path": "assets/rin/design/review-v4/body-front.png",
+      "width": 1140,
+      "height": 1200,
+      "bytes": 256838,
+      "angle": 0,
+      "action": "idle",
+      "expression": "neutral"
+    },
+    {
+      "name": "body-three-quarter",
+      "path": "assets/rin/design/review-v4/body-three-quarter.png",
+      "width": 1140,
+      "height": 1200,
+      "bytes": 251806,
+      "angle": 30,
+      "action": "idle",
+      "expression": "neutral"
+    },
+    {
+      "name": "body-back",
+      "path": "assets/rin/design/review-v4/body-back.png",
+      "width": 1140,
+      "height": 1200,
+      "bytes": 221766,
+      "angle": 180,
+      "action": "idle",
+      "expression": "neutral"
+    },
+    {
+      "name": "face-amused",
+      "path": "assets/rin/design/review-v4/face-amused.png",
+      "width": 1140,
+      "height": 1200,
+      "bytes": 742669,
+      "angle": 10,
+      "action": "idle",
+      "expression": "amused"
+    },
+    {
+      "name": "face-concerned",
+      "path": "assets/rin/design/review-v4/face-concerned.png",
+      "width": 1140,
+      "height": 1200,
+      "bytes": 743592,
+      "angle": 10,
+      "action": "idle",
+      "expression": "concerned"
+    },
+    {
+      "name": "face-surprised",
+      "path": "assets/rin/design/review-v4/face-surprised.png",
+      "width": 1140,
+      "height": 1200,
+      "bytes": 745380,
+      "angle": 10,
+      "action": "idle",
+      "expression": "surprised"
+    },
+    {
+      "name": "face-sleepy",
+      "path": "assets/rin/design/review-v4/face-sleepy.png",
+      "width": 1140,
+      "height": 1200,
+      "bytes": 732992,
+      "angle": 10,
+      "action": "idle",
+      "expression": "sleepy"
+    },
+    {
+      "name": "body-sit",
+      "path": "assets/rin/design/review-v4/body-sit.png",
+      "width": 1140,
+      "height": 1200,
+      "bytes": 228270,
+      "angle": 30,
+      "action": "sit",
+      "expression": "neutral"
+    },
+    {
+      "name": "body-lie",
+      "path": "assets/rin/design/review-v4/body-lie.png",
+      "width": 1140,
+      "height": 1200,
+      "bytes": 215854,
+      "angle": 20,
+      "action": "lie",
+      "expression": "sleepy"
+    },
+    {
+      "name": "body-wave",
+      "path": "assets/rin/design/review-v4/body-wave.png",
+      "width": 1140,
+      "height": 1200,
+      "bytes": 257365,
+      "angle": 15,
+      "action": "wave",
+      "expression": "amused"
+    }
+  ],
+  "errors": [],
+  "export": {
+    "path": "C:\\Users\\User\\Documents\\rin_poc\\assets\\rin\\models\\rin-technician.glb",
+    "bytes": 27423052,
+    "meshes": 414,
+    "nodes": 458,
+    "skins": 8,
+    "animations": [
+      "idle",
+      "walk",
+      "climb",
+      "sit",
+      "lie",
+      "sleep",
+      "wave",
+      "stretch",
+      "yawn",
+      "peek",
+      "dance",
+      "celebrate",
+      "shrug",
+      "inspect",
+      "hop",
+      "reach",
+      "held",
+      "sit_wave",
+      "sit_kick",
+      "sit_stretch",
+      "sit_giggle",
+      "lie_wave",
+      "lie_kick",
+      "lie_stretch",
+      "lie_peek",
+      "pet",
+      "floor_sit",
+      "fall",
+      "land"
+    ],
+    "validation": "GLB container and rig contract; run Khronos validator separately"
+  },
+  "metrics": [
+    {
+      "fps": 12.959178587450737,
+      "draw_calls": 814,
+      "triangles": 1314220
+    },
+    {
+      "fps": 59.50905033473841,
+      "draw_calls": 568,
+      "triangles": 1030212
+    },
+    {
+      "fps": 59.50609937518595,
+      "draw_calls": 814,
+      "triangles": 1314220
+    },
+    {
+      "fps": 59.506099375185975,
+      "draw_calls": 557,
+      "triangles": 1025660
+    },
+    {
+      "fps": 59.99999999999997,
+      "draw_calls": 814,
+      "triangles": 1314220
+    },
+    {
+      "fps": 41.50688021655763,
+      "draw_calls": 814,
+      "triangles": 1314220
+    }
+  ],
+  "elapsed_seconds": 14.17,
+  "renderer_failures": 0,
+  "ok": true,
+  "model_sha256": "d1487d8771fa5fa07e481626219545f75d012904849f3aee9ff554fdb93bf9e3",
+  "model_bytes": 27423052,
+  "gltf_validator": {
+    "version": "2.0.0-dev.3.10",
+    "issues": {
+      "numErrors": 0,
+      "numWarnings": 0,
+      "numInfos": 0,
+      "numHints": 0,
+      "messages": [],
+      "truncated": false
+    },
+    "validated_at": "2026-10-18T20:04:31.325Z"
+  },
+  "regression": {
+    "tests": "136",
+    "errors": "0",
+    "failures": "0",
+    "skipped": "0",
+    "time": "2.136",
+    "scope": "Avatar, native 3D, environment, physics, pickup, scene events and choreography contact tests"
+  },
+  "syntax_checks": [
+    {
+      "file": "assets\\rin\\web\\body.js",
+      "exit_code": 0
+    },
+    {
+      "file": "assets\\rin\\web\\character.js",
+      "exit_code": 0
+    },
+    {
+      "file": "assets\\rin\\web\\hair.js",
+      "exit_code": 0
+    },
+    {
+      "file": "assets\\rin\\web\\head.js",
+      "exit_code": 0
+    },
+    {
+      "file": "assets\\rin\\web\\instrument.js",
+      "exit_code": 0
+    },
+    {
+      "file": "assets\\rin\\web\\mesh.js",
+      "exit_code": 0
+    },
+    {
+      "file": "assets\\rin\\web\\sculpt.js",
+      "exit_code": 0
+    },
+    {
+      "file": "assets\\rin\\web\\viewer.js",
+      "exit_code": 0
+    }
+  ],
+  "performance_note": "Short workshop capture/export sample, including shader compilation and export stalls; not a sustained desktop-host benchmark.",
+  "palette_regression": {
+    "ok": true,
+    "report": "avatar-v4-palette-check.json"
+  }
+}

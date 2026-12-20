@@ -18,7 +18,7 @@ import time
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Literal, Optional
+from typing import Any, Dict, List, Optional
 
 from training.data_collector import TRAINING_DATA_DIR
 
@@ -121,7 +121,7 @@ class FeedbackManager:
     """
 
     def __init__(self, max_history: int = 20):
-        self._max_history = max_history
+        self._max_history = max(1, int(max_history))
         # user_id -> list of recent turn dicts
         self._recent_turns: Dict[str, List[Dict[str, Any]]] = {}
         # message_id (discord) -> turn dict (for reaction-based feedback)
@@ -186,7 +186,16 @@ class FeedbackManager:
         """Get the last turn for a user (for !regen)."""
         with _lock:
             history = self._recent_turns.get(user_id, [])
-            return history[-1] if history else None
+            return dict(history[-1]) if history else None
+
+    def forget_user(self, user_id: str) -> None:
+        """Discard cached feedback targets when a user switches to private turns."""
+        with _lock:
+            self._recent_turns.pop(user_id, None)
+            self._message_map = {
+                mid: turn for mid, turn in self._message_map.items()
+                if turn.get("user_id") != user_id
+            }
 
     def save_dpo_pair(
         self,
@@ -209,7 +218,7 @@ class FeedbackManager:
         if not _feedback_enabled():
             return pair
         try:
-            with _dpo_path().open("a", encoding="utf-8") as f:
+            with _lock, _dpo_path().open("a", encoding="utf-8") as f:
                 f.write(json.dumps(pair.to_dict(), ensure_ascii=False) + "\n")
         except Exception as e:
             print(f"[FEEDBACK] Failed to write DPO pair: {e}")
@@ -247,6 +256,7 @@ _manager: Optional[FeedbackManager] = None
 
 def get_feedback_manager() -> FeedbackManager:
     global _manager
-    if _manager is None:
-        _manager = FeedbackManager()
-    return _manager
+    with _lock:
+        if _manager is None:
+            _manager = FeedbackManager()
+        return _manager

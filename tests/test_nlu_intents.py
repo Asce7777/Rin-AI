@@ -16,6 +16,13 @@ def _types(text: str) -> list[str]:
     "How much sleep do I need?",
     "Thanks Rin, what time is it in Tokyo?",
     "Thanks Rin. What time is it in Tokyo?",
+    "Don't you recognize the command 'quit'?",
+    'Don\'t you recognize the command "Please do quit command."?',
+    'Explain this command: "Quit. Goodbye Rin."',
+    '"Goodbye Rin."',
+    "The words goodbye Rin sound polite",
+    "Don't say goodbye Rin yet",
+    "Please do not quit command",
 ])
 def test_everyday_speech_does_not_exit_or_sleep(text):
     types = _types(text)
@@ -29,6 +36,11 @@ def test_everyday_speech_does_not_exit_or_sleep(text):
     "Rin, exit.",
     "Stop listening.",
     "Can you shut down now?",
+    "Okay, now please do quit command",
+    "Please do the quit command.",
+    "Goodbye Rin.",
+    "Good bye Rin.",
+    "Rin, goodbye.",
 ])
 def test_exit_commands(text):
     assert "EXIT" in _types(text)
@@ -43,6 +55,21 @@ def test_exit_commands(text):
 ])
 def test_sleep_commands(text):
     assert "SLEEP" in _types(text)
+
+
+def test_sleep_command_wins_over_following_farewell():
+    types = _types("Go to sleep. Goodbye Rin.")
+    assert "SLEEP" in types
+    assert "EXIT" not in types
+
+
+@pytest.mark.parametrize("text,command", [
+    ("I think just right now I'd like for you to quit", "EXIT"),
+    ("Okay, please go to sleep then.", "SLEEP"),
+    ("Wait, why did it? Okay, I don't know why it barged in but could you please go to sleep or actually just quit for now?", "SLEEP"),
+])
+def test_lifecycle_requests_from_terminal_session(text, command):
+    assert command in _types(text)
 
 
 @pytest.mark.parametrize("text", [

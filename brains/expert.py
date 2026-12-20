@@ -85,10 +85,16 @@ class ExpertCaller:
                 return self._cloud_ask(prompt), self._cloud_label
             except Exception as e:
                 errors.append(f"{self._cloud_label}: {e}")
-                backoff = _QUOTA_BACKOFF_SEC if _is_quota_error(e) else _ERROR_BACKOFF_SEC
-                with self._lock:
-                    self._cloud_paused_until = time.time() + backoff
-                print(f"[EXPERT] cloud expert failed ({e}); staying local for {int(backoff // 60)} min")
+                if getattr(e, "cooldown_managed", False):
+                    # OpenAI's shared credential-scoped guard owns billing
+                    # cooldowns. A second local timer would block a repaired
+                    # account/new key even after that guard becomes ready.
+                    print(f"[EXPERT] cloud expert unavailable ({e}); using local fallback")
+                else:
+                    backoff = _QUOTA_BACKOFF_SEC if _is_quota_error(e) else _ERROR_BACKOFF_SEC
+                    with self._lock:
+                        self._cloud_paused_until = time.time() + backoff
+                    print(f"[EXPERT] cloud expert failed ({e}); staying local for {int(backoff // 60)} min")
         if self._local_ask is not None and (self.backend in ("auto", "local") or local_only):
             try:
                 return self._local_ask(prompt), self._local_label

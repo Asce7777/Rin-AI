@@ -1,0 +1,32 @@
+{
+  "asset": "assets/rin/blender/production-v6/rin-companion.glb",
+  "authoring": "assets/rin/blender/production-v6/rin-companion.blend",
+  "bytes": 747760,
+  "sha256": "6480d0707ce1e9439b4e18104c38a63ae8fefc7ccbe922aca755ee6363b1d5f2",
+  "triangles": 40768,
+  "size_m": [
+    0.2438,
+    0.0921,
+    0.2438
+  ],
+  "parts": [
+    "Companion_Eye",
+    "Companion_Frame",
+    "Companion_Shell"
+  ],
+  "materials": [
+    "Companion_Amber",
+    "Companion_Brass",
+    "Companion_DarkMetal",
+    "Companion_Glass",
+    "Companion_Ivory",
+    "Companion_Lens",
+    "Companion_TealLine"
+  ],
+  "review": [
+    "companion-front.png",
+    "companion-three-quarter.png",
+    "companion-side.png",
+    "companion-back.png"
+  ]
+}

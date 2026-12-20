@@ -1,0 +1,271 @@
+{
+  "errors": [],
+  "controls": [
+    {
+      "action": "roam",
+      "ok": true
+    },
+    {
+      "action": "resize",
+      "ok": true
+    },
+    {
+      "action": "animate",
+      "ok": true
+    },
+    {
+      "action": "animate",
+      "ok": true
+    },
+    {
+      "action": "animate",
+      "ok": true
+    },
+    {
+      "action": "animate",
+      "ok": true
+    },
+    {
+      "action": "expression",
+      "ok": true
+    },
+    {
+      "action": "gesture",
+      "ok": true
+    },
+    {
+      "action": "hide",
+      "ok": true
+    },
+    {
+      "action": "show",
+      "ok": true
+    }
+  ],
+  "samples": {
+    "wave": {
+      "action": "wave",
+      "phase": "idle",
+      "face": {
+        "leftOpen": 0.9199999999999998,
+        "rightOpen": 0.9199999999999998,
+        "mouthOpen": 0,
+        "gazeX": -0.9999999999921617,
+        "gazeY": 0.029449874249503356,
+        "smile": 0.08,
+        "surprised": false,
+        "sad": false,
+        "sleepy": false,
+        "browLift": 0,
+        "browTilt": 0,
+        "expression": "neutral"
+      },
+      "contact": [
+        0,
+        0.0066490217988819725,
+        0
+      ],
+      "renderStats": {
+        "fps": 60.00198353664585,
+        "draw_calls": 3,
+        "triangles": 1269332
+      }
+    },
+    "sit": {
+      "action": "sit",
+      "phase": "idle",
+      "face": {
+        "leftOpen": 0.9199999999999998,
+        "rightOpen": 0.9199999999999998,
+        "mouthOpen": 0,
+        "gazeX": -0.9176790751765784,
+        "gazeY": 0.7534963867276897,
+        "smile": 0.08,
+        "surprised": false,
+        "sad": false,
+        "sleepy": false,
+        "browLift": 0,
+        "browTilt": 0,
+        "expression": "neutral"
+      },
+      "contact": [
+        0,
+        0.3258354681033149,
+        0
+      ],
+      "renderStats": {
+        "fps": 60.00198353664585,
+        "draw_calls": 3,
+        "triangles": 1269332
+      }
+    },
+    "lie": {
+      "action": "lie",
+      "phase": "idle",
+      "face": {
+        "leftOpen": 0.9199999999999998,
+        "rightOpen": 0.9199999999999998,
+        "mouthOpen": 0,
+        "gazeX": -0.9052007276307062,
+        "gazeY": 0.7557332172599771,
+        "smile": 0.08,
+        "surprised": false,
+        "sad": false,
+        "sleepy": false,
+        "browLift": 0,
+        "browTilt": 0,
+        "expression": "neutral"
+      },
+      "contact": [
+        0,
+        0.0838964865828735,
+        0
+      ],
+      "renderStats": {
+        "fps": 60.00198353664583,
+        "draw_calls": 3,
+        "triangles": 1269332
+      }
+    },
+    "phase-only": {
+      "action": "idle",
+      "phase": "speaking",
+      "face": {
+        "leftOpen": 0.9199999999999998,
+        "rightOpen": 0.9199999999999998,
+        "mouthOpen": 0,
+        "gazeX": -0.9052000000735191,
+        "gazeY": 0.7557333333216052,
+        "smile": 0.08,
+        "surprised": false,
+        "sad": false,
+        "sleepy": false,
+        "browLift": 0,
+        "browTilt": 0,
+        "expression": "neutral"
+      },
+      "contact": [
+        0,
+        0.00993157212973084,
+        0
+      ],
+      "renderStats": {
+        "fps": 60.00198353664583,
+        "draw_calls": 3,
+        "triangles": 1269332
+      }
+    },
+    "speech": {
+      "action": "idle",
+      "phase": "speaking",
+      "face": {
+        "leftOpen": 0.39406703372369434,
+        "rightOpen": 0.39406703372369434,
+        "mouthOpen": 0.7450127234067458,
+        "gazeX": -0.9052000000169784,
+        "gazeY": 0.7557333333306248,
+        "smile": 0.08,
+        "surprised": false,
+        "sad": false,
+        "sleepy": false,
+        "browLift": 0,
+        "browTilt": 0,
+        "expression": "neutral"
+      },
+      "contact": [
+        0,
+        0.010206787826281908,
+        0
+      ],
+      "renderStats": {
+        "fps": 60.00198353664583,
+        "draw_calls": 3,
+        "triangles": 1269332
+      }
+    },
+    "cancelled": {
+      "action": "idle",
+      "phase": "speaking",
+      "face": {
+        "leftOpen": 0.9193934054406733,
+        "rightOpen": 0.9193934054406733,
+        "mouthOpen": 0.0004963294804995798,
+        "gazeX": -0.9052000000010314,
+        "gazeY": 0.7557333333331685,
+        "smile": 0.08,
+        "surprised": false,
+        "sad": false,
+        "sleepy": false,
+        "browLift": 0,
+        "browTilt": 0,
+        "expression": "neutral"
+      },
+      "contact": [
+        0,
+        0.010228976460227713,
+        0
+      ],
+      "renderStats": {
+        "fps": 60.00198353664583,
+        "draw_calls": 3,
+        "triangles": 1269332
+      }
+    },
+    "resumed": {
+      "action": "idle",
+      "phase": "idle",
+      "face": {
+        "leftOpen": 0.7286400001259604,
+        "rightOpen": 0.7286400001259604,
+        "mouthOpen": 2.1497157677439116e-13,
+        "gazeX": -0.9351219985540306,
+        "gazeY": 0.6803694722384238,
+        "smile": 0.8989148650683171,
+        "surprised": false,
+        "sad": false,
+        "sleepy": false,
+        "browLift": 0.249871642903393,
+        "browTilt": 0,
+        "expression": "amused"
+      },
+      "contact": [
+        0,
+        0.00627380618484009,
+        0
+      ],
+      "renderStats": {
+        "fps": 60.00198353664583,
+        "draw_calls": 3,
+        "triangles": 1269332
+      }
+    }
+  },
+  "captures": [
+    "assets\\rin\\blender\\face-v2\\review\\native\\desktop-wave.png",
+    "assets\\rin\\blender\\face-v2\\review\\native\\desktop-sit.png",
+    "assets\\rin\\blender\\face-v2\\review\\native\\desktop-lie.png",
+    "assets\\rin\\blender\\face-v2\\review\\native\\desktop-speech.png",
+    "assets\\rin\\blender\\face-v2\\review\\native\\desktop-cancelled.png",
+    "assets\\rin\\blender\\face-v2\\review\\native\\desktop-resumed.png"
+  ],
+  "connected_to_revised_model": true,
+  "transparent_body_mask": true,
+  "resized": true,
+  "speaking_label_silent": true,
+  "audio_moves_visible_mouth": true,
+  "cancel_closes_mouth": true,
+  "hidden": true,
+  "hide_show_works": true,
+  "desktop": {
+    "receiving": true,
+    "error": null,
+    "animation": "idle",
+    "renderer": "native3d",
+    "hit_mask_ready": true,
+    "grounded": true,
+    "render_fps": 60.0,
+    "triangles": 1269332
+  },
+  "seconds": 9.83,
+  "ok": true
+}

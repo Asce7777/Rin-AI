@@ -1,0 +1,22 @@
+{
+  "azure_viseme_count": 72,
+  "desktop_initial": {
+    "visible": true,
+    "position": "bottom-right",
+    "height": 440,
+    "monitor": 0,
+    "roam": false,
+    "revision": 0,
+    "receiving": true,
+    "error": null,
+    "source_width": 3840,
+    "source_height": 2160
+  },
+  "playback_samples": 109,
+  "mouth_min": 0.0,
+  "mouth_max": 0.3273792266845703,
+  "mouth_after": 0.0,
+  "controls_ok": true,
+  "barge_stop_ms": 13.6,
+  "mouth_after_cancel": 0.0
+}

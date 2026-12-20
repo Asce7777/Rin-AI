@@ -32,21 +32,18 @@ from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional
 
 from config import (
-    EPISODIC_DAILY_ENABLED,
-    EPISODIC_WEEKLY_ENABLED,
-    EPISODIC_TTL_DAYS,
     MEMORY_DELETE_CONFIRM_THRESHOLD,
     MEMORY_DELETE_MIN_SCORE,
     MEMORY_MAX_CONTEXT_ITEMS,
     MEMORY_SEARCH_MAX_RESULTS,
     RAG_ENABLED,
     RAG_TOP_K,
-    VOICE_ENROLL_PHRASES,
     VOICE_ID_ENABLED,
 )
 from contracts import RuntimeState
 from memory import MemoryStore
 from runtime.identity import is_protected_user
+from runtime.timers import set_timer
 from runtime.memory_format import (
     build_session_highlights_from_daily as _build_session_highlights_from_daily,
     format_memory_items as _format_memory_items,
@@ -104,6 +101,7 @@ def dispatch_nlu_actions(
     add_turn_to_history: AddTurnFn,
     set_stt_callback: Optional[Callable[[Optional[Any], str], Any]],
     allow_voice_enroll: bool,
+    allow_timer: bool = True,
     call_local: CallFn,
     call_openai: CallFn,
 ) -> NLUDispatchResult:
@@ -135,7 +133,27 @@ def dispatch_nlu_actions(
             "confidence": a.confidence,
         })
 
-        if a.type == "MEMORY_TURN":
+        if a.type == "SET_TIMER":
+            try:
+                if not allow_timer:
+                    raise PermissionError("Timer actions aren't enabled for this user.")
+                reply = set_timer(
+                    a.payload.get("seconds", 0), user_id=state.user_id,
+                    surface=state.reminder_surface,
+                )
+                actions_executed[-1]["executed"] = True
+            except (ValueError, TypeError, PermissionError) as error:
+                reply = str(error)
+                actions_executed[-1]["executed"] = False
+            except Exception as error:
+                reply = "I couldn't save that timer. Please try again."
+                actions_executed[-1]["executed"] = False
+                print(f"[TIMER] scheduling failed: {error}")
+            add_turn_to_history(text, reply)
+            out.handled_turn_early = True
+            break
+
+        elif a.type == "MEMORY_TURN":
             out.allow_memory_this_turn = bool(a.payload.get("allow", True))
             if not out.allow_memory_this_turn:
                 out.private_ack = "Got it — I won't save anything from this turn."

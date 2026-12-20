@@ -12,6 +12,7 @@ of "we got back ``(prof, score_max, score_avg)``" is centralized.
 from __future__ import annotations
 
 from typing import Any, Optional, Tuple, TYPE_CHECKING
+import math
 
 if TYPE_CHECKING:
     from contracts import RuntimeState
@@ -55,7 +56,64 @@ def should_accept_voice_match(
     """
     if score_avg is None or score_max is None:
         return False
+    if not all(math.isfinite(value) for value in (score_avg, score_max, t_avg, t_max, t_guard)):
+        return False
     return (score_avg >= t_avg) or (score_max >= t_max and score_avg >= t_guard)
+
+
+def clear_voice_match(state: "RuntimeState") -> None:
+    """Clear voice verification after contrary evidence without relabeling chat."""
+    state.recognized_voice_id = None
+    state.recognized_voice_score = None
+    state.recognized_voice_threshold = None
+    state.last_voice_match_at = 0.0
+    state.last_voice_match_user_id = None
+
+
+def change_voice_user(state: "RuntimeState", user_id: str) -> None:
+    """Switch conversation identity without carrying another user's context.
+
+    Transport/global context and memory/privacy preferences remain unchanged.
+    A repeat match for the current user preserves their pending confirmations.
+    """
+    if state.user_id == user_id:
+        return
+    state.user_id = user_id
+    clear_voice_match(state)
+    state.unknown_voice_count = 0
+    for field in (
+        "user_label", "relationship_hint", "activity_context", "current_tone",
+        "pending_memory_delete", "pending_provisional_list", "pending_tool_call",
+        "pending_rag_rebuild", "pending_voice_enroll", "last_web_search_results",
+        "last_web_search_query",
+    ):
+        setattr(state, field, None)
+    state.was_interrupted = False
+
+
+def has_recent_voice_match(state: "RuntimeState", *, now: float, sticky_seconds: float) -> bool:
+    """Whether previous verification still applies when a sample is inconclusive."""
+    if not state.recognized_voice_id:
+        return False
+    if state.last_voice_match_user_id != state.user_id or state.last_voice_match_at <= 0:
+        return False
+    values = (now, sticky_seconds, state.last_voice_match_at)
+    if not all(math.isfinite(value) for value in values):
+        return False
+    elapsed = now - state.last_voice_match_at
+    return 0.0 <= elapsed <= sticky_seconds
+
+
+def can_retain_voice_match(
+    state: "RuntimeState", *, candidate_id: Optional[str], score_avg: Optional[float],
+    guard_threshold: float, now: float, sticky_seconds: float,
+) -> bool:
+    """Permit brief borderline continuity only for the same plausible voice."""
+    if not candidate_id or candidate_id != state.recognized_voice_id or score_avg is None:
+        return False
+    if not math.isfinite(score_avg) or not math.isfinite(guard_threshold):
+        return False
+    return score_avg >= guard_threshold and has_recent_voice_match(state, now=now, sticky_seconds=sticky_seconds)
 
 
 def apply_voice_match_to_state(
@@ -83,7 +141,7 @@ def apply_voice_match_to_state(
     """
     import time as _time
     canonical = identity.resolve(local_voice_id=prof.user_id, **identity_kwargs)
-    state.user_id = canonical
+    change_voice_user(state, canonical)
     state.recognized_voice_id = prof.user_id
     state.recognized_voice_score = float(score_avg)
     state.recognized_voice_threshold = float(t_avg)
@@ -104,6 +162,7 @@ def apply_voice_match_to_state(
     if (
         score_max is not None
         and score_max >= update_min_score
+        and score_avg >= update_min_score
         and embedding is not None
     ):
         voice_store.merge_embedding(prof.user_id, embedding, max_history=history_size)
@@ -113,5 +172,9 @@ def apply_voice_match_to_state(
 __all__ = (
     "compute_acceptance_thresholds",
     "should_accept_voice_match",
+    "clear_voice_match",
+    "change_voice_user",
+    "has_recent_voice_match",
+    "can_retain_voice_match",
     "apply_voice_match_to_state",
 )

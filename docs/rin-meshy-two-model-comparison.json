@@ -1,0 +1,399 @@
+{
+  "recommendation": "B",
+  "recommended_file": "C:\\Users\\User\\Downloads\\Meshy_AI_Rin_Anime_FrontView_1018220220_image-to-3d-texture.glb",
+  "reasoning": [
+    "B has clearer amber irises and more readable lashes in front and three-quarter views.",
+    "B has stronger teal underlayers; A shifts these toward gray-blue.",
+    "B avoids the duplicate front-style fastening buckle painted on the rear belt in A.",
+    "B presents a cleaner navy-and-gold costume texture overall; both retain texture-projection artifacts on hair/face and need cleanup."
+  ],
+  "common_limitations": [
+    "One exported mesh object and one material in each file, without independently named eye, hair or clothing objects.",
+    "No skins, animation clips or facial morph targets.",
+    "Both are high-detail static source assets with nearly identical shape after scale normalization.",
+    "Both need animation preparation and facial control work.",
+    "New facial geometry includes eyelid/lip contours visible in clay; it is more developed than the earlier imported model."
+  ],
+  "models": {
+    "A": {
+      "file": "C:\\Users\\User\\Downloads\\Meshy_AI__1018220230_texture.glb",
+      "sha256": "81bff58e1d8a3b760883abd265129e786df1113484711b7adc9d7f62f0b9dd6c",
+      "bytes": 74574940,
+      "vertices": 689027,
+      "triangles": 1269301,
+      "mesh_objects": 1,
+      "materials": 1,
+      "skins": 0,
+      "animations": 0,
+      "morph_targets": 0,
+      "textures": [
+        {
+          "source": 0,
+          "width": 8192,
+          "height": 8192,
+          "format": "JPEG",
+          "bytes": 26468577,
+          "sha256": "ca5401e4b1ae3aec7f117266a0da9a5f116df338dd7d754f7a4ee05f920c57a7"
+        },
+        {
+          "source": 1,
+          "width": 4096,
+          "height": 4096,
+          "format": "JPEG",
+          "bytes": 3699551,
+          "sha256": "4bd63e7035e66ba4261c729bd0c6ca8892224cf929740eccd29856cecbc5415c"
+        },
+        {
+          "source": 2,
+          "width": 4096,
+          "height": 4096,
+          "format": "JPEG",
+          "bytes": 7124025,
+          "sha256": "8add5f855cdd2bff63b2afc809f4b34af1e5d647f866c839c8320c0715ee09c2"
+        }
+      ],
+      "render": {
+        "errors": [],
+        "captures": [
+          {
+            "name": "body-front",
+            "framing": "body",
+            "angle": 0,
+            "material": "pbr",
+            "path": "assets/rin/imports/rin-two-model-review/A/body-front.png",
+            "bytes": 603512
+          },
+          {
+            "name": "body-back",
+            "framing": "body",
+            "angle": 180,
+            "material": "pbr",
+            "path": "assets/rin/imports/rin-two-model-review/A/body-back.png",
+            "bytes": 536924
+          },
+          {
+            "name": "face-front",
+            "angle": 0,
+            "material": "pbr",
+            "path": "assets/rin/imports/rin-two-model-review/A/face-front.png",
+            "bytes": 1431648
+          },
+          {
+            "name": "face-left-three-quarter",
+            "angle": 35,
+            "material": "pbr",
+            "path": "assets/rin/imports/rin-two-model-review/A/face-left-three-quarter.png",
+            "bytes": 1373325
+          },
+          {
+            "name": "face-right-three-quarter",
+            "angle": -35,
+            "material": "pbr",
+            "path": "assets/rin/imports/rin-two-model-review/A/face-right-three-quarter.png",
+            "bytes": 1342949
+          },
+          {
+            "name": "face-left-profile",
+            "angle": 90,
+            "material": "pbr",
+            "path": "assets/rin/imports/rin-two-model-review/A/face-left-profile.png",
+            "bytes": 1158610
+          },
+          {
+            "name": "face-right-profile",
+            "angle": -90,
+            "material": "pbr",
+            "path": "assets/rin/imports/rin-two-model-review/A/face-right-profile.png",
+            "bytes": 1116263
+          },
+          {
+            "name": "face-albedo",
+            "angle": 0,
+            "material": "flat",
+            "path": "assets/rin/imports/rin-two-model-review/A/face-albedo.png",
+            "bytes": 1413618
+          },
+          {
+            "name": "face-without-normal-map",
+            "angle": 0,
+            "material": "plain",
+            "path": "assets/rin/imports/rin-two-model-review/A/face-without-normal-map.png",
+            "bytes": 1423537
+          },
+          {
+            "name": "face-clay-front",
+            "angle": 0,
+            "material": "clay",
+            "path": "assets/rin/imports/rin-two-model-review/A/face-clay-front.png",
+            "bytes": 858151
+          },
+          {
+            "name": "face-clay-three-quarter",
+            "angle": 35,
+            "material": "clay",
+            "path": "assets/rin/imports/rin-two-model-review/A/face-clay-three-quarter.png",
+            "bytes": 841447
+          },
+          {
+            "name": "face-clay-profile",
+            "angle": 90,
+            "material": "clay",
+            "path": "assets/rin/imports/rin-two-model-review/A/face-clay-profile.png",
+            "bytes": 691972
+          }
+        ],
+        "source_sha256": "81bff58e1d8a3b760883abd265129e786df1113484711b7adc9d7f62f0b9dd6c",
+        "info": {
+          "vertices": 689027,
+          "triangles": 1269301,
+          "textures": [
+            [
+              8192,
+              8192
+            ],
+            [
+              4096,
+              4096
+            ],
+            [
+              4096,
+              4096
+            ]
+          ]
+        },
+        "source_unchanged": true,
+        "ok": true
+      },
+      "validation": {
+        "validator_version": "2.0.0-dev.3.10",
+        "validated_at": "2026-10-18T22:08:36.920Z",
+        "issues": {
+          "numErrors": 0,
+          "numWarnings": 1,
+          "numInfos": 1,
+          "numHints": 0,
+          "messages": [
+            {
+              "code": "NODE_MATRIX_DEFAULT",
+              "message": "Do not specify default transform matrix.",
+              "severity": 2,
+              "pointer": "/nodes/0/matrix"
+            },
+            {
+              "code": "MESH_PRIMITIVE_GENERATED_TANGENT_SPACE",
+              "message": "Material requires a tangent space but the mesh primitive does not provide it. Runtime-generated tangent space may be non-portable across implementations.",
+              "severity": 1,
+              "pointer": "/meshes/0/primitives/0/material"
+            }
+          ],
+          "truncated": false
+        }
+      }
+    },
+    "B": {
+      "file": "C:\\Users\\User\\Downloads\\Meshy_AI_Rin_Anime_FrontView_1018220220_image-to-3d-texture.glb",
+      "sha256": "6c468e97b5d60f46a2df56cf081b254d7c8b426e9db61f47fccffda15a106cfd",
+      "bytes": 75252304,
+      "vertices": 689007,
+      "triangles": 1269332,
+      "mesh_objects": 1,
+      "materials": 1,
+      "skins": 0,
+      "animations": 0,
+      "morph_targets": 0,
+      "textures": [
+        {
+          "source": 0,
+          "width": 8192,
+          "height": 8192,
+          "format": "JPEG",
+          "bytes": 27790148,
+          "sha256": "5d67b4e7cdc85738f28a15b500abaadc14e8953d1729ece087726e00c3a485b6"
+        },
+        {
+          "source": 1,
+          "width": 4096,
+          "height": 4096,
+          "format": "JPEG",
+          "bytes": 2938063,
+          "sha256": "9aac93d3d705154f9ee12f757ed3114dc4d90844278ec1078f1bc273ea24d64c"
+        },
+        {
+          "source": 2,
+          "width": 4096,
+          "height": 4096,
+          "format": "JPEG",
+          "bytes": 7241529,
+          "sha256": "d61b1df61ca46018ad9ad49e4bfd5a82e601d480969b56e8fd613bd2e0a6bde3"
+        }
+      ],
+      "render": {
+        "errors": [],
+        "captures": [
+          {
+            "name": "body-front",
+            "framing": "body",
+            "angle": 0,
+            "material": "pbr",
+            "path": "assets/rin/imports/rin-two-model-review/B/body-front.png",
+            "bytes": 613162
+          },
+          {
+            "name": "body-back",
+            "framing": "body",
+            "angle": 180,
+            "material": "pbr",
+            "path": "assets/rin/imports/rin-two-model-review/B/body-back.png",
+            "bytes": 540713
+          },
+          {
+            "name": "face-front",
+            "angle": 0,
+            "material": "pbr",
+            "path": "assets/rin/imports/rin-two-model-review/B/face-front.png",
+            "bytes": 1546311
+          },
+          {
+            "name": "face-left-three-quarter",
+            "angle": 35,
+            "material": "pbr",
+            "path": "assets/rin/imports/rin-two-model-review/B/face-left-three-quarter.png",
+            "bytes": 1480896
+          },
+          {
+            "name": "face-right-three-quarter",
+            "angle": -35,
+            "material": "pbr",
+            "path": "assets/rin/imports/rin-two-model-review/B/face-right-three-quarter.png",
+            "bytes": 1434138
+          },
+          {
+            "name": "face-left-profile",
+            "angle": 90,
+            "material": "pbr",
+            "path": "assets/rin/imports/rin-two-model-review/B/face-left-profile.png",
+            "bytes": 1231952
+          },
+          {
+            "name": "face-right-profile",
+            "angle": -90,
+            "material": "pbr",
+            "path": "assets/rin/imports/rin-two-model-review/B/face-right-profile.png",
+            "bytes": 1187338
+          },
+          {
+            "name": "face-albedo",
+            "angle": 0,
+            "material": "flat",
+            "path": "assets/rin/imports/rin-two-model-review/B/face-albedo.png",
+            "bytes": 1481279
+          },
+          {
+            "name": "face-without-normal-map",
+            "angle": 0,
+            "material": "plain",
+            "path": "assets/rin/imports/rin-two-model-review/B/face-without-normal-map.png",
+            "bytes": 1538151
+          },
+          {
+            "name": "face-clay-front",
+            "angle": 0,
+            "material": "clay",
+            "path": "assets/rin/imports/rin-two-model-review/B/face-clay-front.png",
+            "bytes": 845702
+          },
+          {
+            "name": "face-clay-three-quarter",
+            "angle": 35,
+            "material": "clay",
+            "path": "assets/rin/imports/rin-two-model-review/B/face-clay-three-quarter.png",
+            "bytes": 829433
+          },
+          {
+            "name": "face-clay-profile",
+            "angle": 90,
+            "material": "clay",
+            "path": "assets/rin/imports/rin-two-model-review/B/face-clay-profile.png",
+            "bytes": 680367
+          }
+        ],
+        "source_sha256": "6c468e97b5d60f46a2df56cf081b254d7c8b426e9db61f47fccffda15a106cfd",
+        "info": {
+          "vertices": 689007,
+          "triangles": 1269332,
+          "textures": [
+            [
+              8192,
+              8192
+            ],
+            [
+              4096,
+              4096
+            ],
+            [
+              4096,
+              4096
+            ]
+          ]
+        },
+        "source_unchanged": true,
+        "ok": true
+      },
+      "validation": {
+        "validator_version": "2.0.0-dev.3.10",
+        "validated_at": "2026-10-18T22:08:37.240Z",
+        "issues": {
+          "numErrors": 0,
+          "numWarnings": 1,
+          "numInfos": 1,
+          "numHints": 0,
+          "messages": [
+            {
+              "code": "NODE_MATRIX_DEFAULT",
+              "message": "Do not specify default transform matrix.",
+              "severity": 2,
+              "pointer": "/nodes/0/matrix"
+            },
+            {
+              "code": "MESH_PRIMITIVE_GENERATED_TANGENT_SPACE",
+              "message": "Material requires a tangent space but the mesh primitive does not provide it. Runtime-generated tangent space may be non-portable across implementations.",
+              "severity": 1,
+              "pointer": "/meshes/0/primitives/0/material"
+            }
+          ],
+          "truncated": false
+        }
+      }
+    }
+  },
+  "geometry_comparison": {
+    "A-to-B": {
+      "nearest_vertex_distance_metres_percentiles": {
+        "min": 2.5417727496471258e-11,
+        "median": 1.8034350631844892e-08,
+        "p90": 5.3054850134625815e-08,
+        "p99": 7.151206446591632e-08,
+        "max": 8.105146598660925e-08
+      },
+      "vertices_over_0_1_mm": 0,
+      "vertices_over_1_mm": 0
+    },
+    "B-to-A": {
+      "nearest_vertex_distance_metres_percentiles": {
+        "min": 2.5417727496471258e-11,
+        "median": 1.80358997274178e-08,
+        "p90": 5.306077705372718e-08,
+        "p99": 7.15236634151565e-08,
+        "max": 9.951018398203143e-05
+      },
+      "vertices_over_0_1_mm": 0,
+      "vertices_over_1_mm": 0
+    }
+  },
+  "normalization_note": "Only diagnostic display geometry was centered and scaled uniformly to 1.9m height. Original files and UVs were not edited on disk. Nearest-vertex distances after normalization were below 0.1mm in both directions.",
+  "comparison_images": [
+    "assets/rin/imports/rin-two-model-review/face-comparison.png",
+    "assets/rin/imports/rin-two-model-review/body-comparison.png"
+  ],
+  "original_files_unchanged": true
+}

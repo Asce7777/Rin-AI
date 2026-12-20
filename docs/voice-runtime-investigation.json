@@ -1,0 +1,205 @@
+{
+  "date_local": "2026-10-17",
+  "evidence": {
+    "source_session": "logs/session_2026-10-17_225207.jsonl",
+    "terminal_log": "Provided in chat by the user; not copied into another file.",
+    "context_limit_tokens": 8192,
+    "prompt_counts_at_cutoffs": [
+      8038,
+      7966,
+      8171,
+      8159,
+      8133
+    ],
+    "cutoff_diagnosis": "Strong evidence of context exhaustion: the stored generated text was already incomplete before TTS. The old logs omitted done_reason, so the historical stop reason cannot be proven.",
+    "typical_last_voice_to_final_seconds": [
+      0.913,
+      0.943,
+      1.046,
+      1.193
+    ],
+    "configured_old_endpoint_seconds": 0.81,
+    "first_stt_commit_seconds": 1.546,
+    "observed_barge_in": {
+      "mic_rms": 327,
+      "threshold": 80
+    },
+    "embedder_warning": "The extra embeddings.position_ids key was followed by successful embedder startup; it was not the voice cutoff error."
+  },
+  "changes": [
+    "Reserve output space (1024 tokens at 8K, scaling to 4096 at 64K) plus estimation margin; trim older exchanges only when the configured window is actually full. Preserve the latest request and tool-result chain.",
+    "Record Ollama completion reason and generated token counts in terminal diagnostics and allowed session logs. Missing final stream records are marked incomplete; incomplete tool calls are not executed.",
+    "Print and flush returned replies through a shared completion path, including early runtime/pending paths; print backchannel replies in the CLI.",
+    "Default to larger sentence groups for Azure synthesis. Disable independent random prosody jitter in the shared Azure file synthesis path.",
+    "Use fixed-gain microphone frames for VAD and endpoint decisions, while retaining AGC for transcription audio. Default silence endpoint is now 600 ms; continuation handling still protects resumed speech.",
+    "Require VAD speech evidence for barge-in rather than accepting loud non-speech from energy alone. This is not acoustic echo cancellation.",
+    "Handle the explicit sleep/quit requests from this session in NLU before the model.",
+    "Make missing TTS audio and drain timeouts visible; increase synthesis drain allowance from 30 to 120 seconds.",
+    "Clarify when STT loads and caches its CPU fallback model."
+  ],
+  "settings": {
+    "RIN_TTS_CHUNK_MODE": {
+      "default": "grouped",
+      "choices": [
+        "grouped",
+        "sentence",
+        "full"
+      ],
+      "tradeoff": "Larger groups or full responses add initial wait but give Azure more text per request. Full applies per model response; tool progress can remain separate."
+    },
+    "RIN_TTS_FIRST_SENTENCE_MIN_CHARS": 120,
+    "RIN_TTS_SENTENCE_MIN_CHARS": 280,
+    "RIN_VAD_END_SILENCE_FRAMES": {
+      "default": 20,
+      "frame_ms": 30
+    },
+    "env_file_edited": true,
+    "restart_required": true,
+    "RIN_OLLAMA_NUM_CTX": 65536,
+    "RIN_CHAT_HISTORY_PAIRS": 64,
+    "RIN_SESSION_HISTORY_PAIRS": 64,
+    "RIN_SESSION_RESUME_HOURS": 72,
+    "RIN_MIC_AUDIO_PROFILE": "outdoor",
+    "RIN_VAD_MODE": 2
+  },
+  "validation": {
+    "pytest": {
+      "passed": 1100,
+      "warnings": [
+        "Existing webrtcvad pkg_resources deprecation warning."
+      ]
+    },
+    "live_model": "qwen3.8:27b",
+    "live_requests_final_probe": 10,
+    "normal_stops": 10,
+    "requested_completion_markers_received": 10,
+    "prompt_tokens": [
+      6194
+    ],
+    "tools_executed": 0,
+    "limitations": [
+      "Synthetic local text requests only; no microphone, live Azure audio listening, outdoor sound, CPU STT fallback, or long-duration end-to-end leak reproduction. Prompt budgeting uses a heuristic rather than the exact model tokenizer."
+    ]
+  },
+  "memory": {
+    "raw_samples": "logs/runtime_memory_context_probe.jsonl",
+    "system_ram_percent": {
+      "before": 45,
+      "during_min": 51,
+      "during_max": 53,
+      "after_unload": 45
+    },
+    "runner_resident_mib_range": [
+      1834.1,
+      1842.9
+    ],
+    "runner_private_commit_mib_range": [
+      22712.4,
+      22721.2
+    ],
+    "interpretation": "No sustained runner growth observed in the short probe. Private commit is not resident physical RAM. The full test suite ran concurrently during this final probe and affects system RAM percentages. The original 80% condition was not reproduced.",
+    "next_measurement_command": ".venv\\Scripts\\python.exe scripts/profile_runtime_memory.py --duration 600",
+    "usage": "Run the sampler in a second terminal during a normal conversation; it records numeric process/system/GPU/model residency metrics, not prompts or audio.",
+    "other_consumers": [
+      "Rin Python process: local Whisper, the cached CPU fallback, speaker embedding model and RAG embedder.",
+      "Windows file cache and unrelated processes."
+    ],
+    "restored_state": "Diagnostic model unloaded; API reports no loaded models."
+  },
+  "outdoor_drone_next_steps": [
+    "Prefer a close-talk microphone on the controller, headset, or phone; capture speech away from rotor noise when possible.",
+    "Use a windscreen and mechanical isolation for an onboard microphone.",
+    "Evaluate an audio frontend with actual acoustic echo cancellation and noise suppression before VAD/STT. The existing RMS reference comparison is not AEC.",
+    "Collect quiet, fan, wind and rotor samples at intended distances and tune the endpoint against measured false starts and missed quiet speech. Push-to-talk provides a useful fallback."
+  ],
+  "references": {
+    "ollama_memory_and_residency": "https://docs.ollama.com/faq",
+    "windows_memory_counters": "https://learn.microsoft.com/en-us/windows/win32/api/psapi/ns-psapi-process_memory_counters_ex",
+    "azure_latency_and_streaming_tradeoffs": "https://learn.microsoft.com/en-us/azure/ai-services/speech-service/how-to-lower-speech-synthesis-latency?pivots=programming-language-python",
+    "webrtc_audio_processing": "https://webrtc.googlesource.com/src/+/8c90d57b4151b0a009ce83f85c57dfca8b2e1fe1/modules/audio_processing/g3doc/audio_processing_module.md"
+  },
+  "follow_up": {
+    "request": "Use available VRAM for a larger context and improve outdoor microphone listening.",
+    "context": {
+      "previous_tokens": 8192,
+      "configured_tokens": 65536,
+      "previous_prompt_history_pairs": 8,
+      "configured_prompt_history_pairs": 64,
+      "previous_retained_session_pairs": 12,
+      "configured_retained_session_pairs": 64,
+      "previous_resume_hours": 12,
+      "configured_resume_hours": 72,
+      "output_reserve_tokens": 4096,
+      "saved_memory": "Long-term facts and notes continue to be retrieved through the memory store. Expanded recent transcript context and long-term retrieval serve different purposes.",
+      "chat_vision_and_warmup_context": "All use the same 65536-token allocation when sharing qwen3.8:27b, avoiding configuration churn.",
+      "live_tests": [
+        {
+          "context_tokens": 32768,
+          "actual_prompt_tokens": 14160,
+          "oldest_code_recalled": true,
+          "finish_reason": "stop",
+          "gpu_used_mib": 22980,
+          "gpu_free_mib": 9208,
+          "model_fully_in_vram": true
+        },
+        {
+          "context_tokens": 65536,
+          "actual_prompt_tokens": 14160,
+          "oldest_code_recalled": true,
+          "finish_reason": "stop",
+          "gpu_used_mib": 24873,
+          "gpu_free_mib": 7315,
+          "model_fully_in_vram": true
+        }
+      ],
+      "with_local_whisper": {
+        "context_tokens": 65536,
+        "gpu_used_mib": 26001,
+        "gpu_free_mib": 6187,
+        "system_ram_percent": 54,
+        "startup_retry": "One CUDA runner initialization failed; the existing one-retry recovery succeeded on the same GPU backend."
+      },
+      "raw_metrics": "logs/larger_context_probe.jsonl"
+    },
+    "outdoor_audio": {
+      "entry_points": [
+        "Local wake-word input",
+        "Local turn capture before VAD, AGC and STT",
+        "Local barge-in microphone"
+      ],
+      "implementation": "Stateful second-order 120 Hz high-pass filtering, overlap-add spectral noise suppression, non-speech noise estimation and a 200 ms speech hangover. No model download or new dependency required.",
+      "noise_suppression_floor_db": -12,
+      "fixed_dsp_latency_ms": 32,
+      "callback_sizes": "Output sample counts and continuity tested across 137, 160, 480, 1280 and 4096 sample callbacks.",
+      "profiles": {
+        "outdoor": "120 Hz high-pass, up to 12 dB spectral reduction",
+        "standard": "80 Hz high-pass, up to 6 dB spectral reduction",
+        "off": "Exact PCM passthrough"
+      },
+      "speech_source": "https://github.com/ggml-org/whisper.cpp/blob/master/samples/jfk.wav",
+      "test_noise": "Synthetic 35 Hz wind rumble, 90 Hz fan harmonic, and white noise; not an outdoor recording.",
+      "background_rms_before": 2093.103083124033,
+      "background_rms_after": 143.52043176263558,
+      "background_reduction_db": 23.28,
+      "transcription": "Both noisy and processed versions matched the expected words. This establishes preservation on one fixture, not a demonstrated word-error-rate improvement.",
+      "raw_metrics": "logs/outdoor_audio_probe.json"
+    },
+    "checks": {
+      "pytest_passed": 1100,
+      "python_compilation": "passed",
+      "git_diff_whitespace": "passed"
+    },
+    "limitations": [
+      "A larger context preserves more recent transcript, but does not put every historical conversation into every prompt.",
+      "Outdoor DSP was tested with synthetic signals and one public speech fixture, not live wind, moving rotors or the user microphone.",
+      "This is a lightweight spectral suppressor, not acoustic echo cancellation, beamforming or a neural noise suppression model.",
+      "Speech-recognition and VRAM checks were short probes, not a long-duration full-pipeline field test.",
+      "Public sample download succeeded. Windows speech synthesis and Azure synthesis were unavailable for generating a separate test fixture in this session."
+    ],
+    "references": {
+      "ollama_context": "https://docs.ollama.com/context-length",
+      "speech_fixture": "https://github.com/ggml-org/whisper.cpp/blob/master/samples/jfk.wav"
+    },
+    "restored_runtime_state": "Diagnostic language model unloaded after testing; restart Rin to use the changed configuration."
+  }
+}

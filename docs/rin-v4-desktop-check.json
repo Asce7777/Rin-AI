@@ -1,0 +1,321 @@
+{
+  "errors": [],
+  "controls": [
+    {
+      "action": "roam",
+      "ok": true
+    },
+    {
+      "action": "resize",
+      "ok": true
+    },
+    {
+      "action": "animate",
+      "ok": true
+    },
+    {
+      "action": "move",
+      "ok": true
+    },
+    {
+      "action": "animate",
+      "ok": true
+    },
+    {
+      "action": "animate",
+      "ok": true
+    },
+    {
+      "action": "animate",
+      "ok": true
+    },
+    {
+      "action": "expression",
+      "ok": true
+    },
+    {
+      "action": "gesture",
+      "ok": true
+    },
+    {
+      "action": "hide",
+      "ok": true
+    },
+    {
+      "action": "show",
+      "ok": true
+    }
+  ],
+  "samples": {
+    "wave": {
+      "action": "wave",
+      "phase": "idle",
+      "face": {
+        "leftOpen": 0.9199999999999999,
+        "rightOpen": 0.9199999999999999,
+        "mouthOpen": 0,
+        "gazeX": -0.9999999999921617,
+        "gazeY": 0.597958889906128,
+        "smile": 0.08,
+        "surprised": false,
+        "sad": false,
+        "sleepy": false,
+        "browLift": 0,
+        "browTilt": 0,
+        "expression": "neutral"
+      },
+      "contact": [
+        0,
+        0.005647706745668288,
+        0
+      ],
+      "renderStats": {
+        "fps": 60.001983536645845,
+        "draw_calls": 4,
+        "triangles": 1269332,
+        "cpu_frame_median_ms": 0.40000000037252903,
+        "cpu_frame_p95_ms": 2.299999998882413
+      }
+    },
+    "run": {
+      "action": "run",
+      "phase": "idle",
+      "face": {
+        "leftOpen": 0.9199999999999999,
+        "rightOpen": 0.9199999999999999,
+        "mouthOpen": 0,
+        "gazeX": -0.9999999999999623,
+        "gazeY": 0.5977655687348005,
+        "smile": 0.08,
+        "surprised": false,
+        "sad": false,
+        "sleepy": false,
+        "browLift": 0,
+        "browTilt": 0,
+        "expression": "neutral"
+      },
+      "contact": [
+        0,
+        0.0026209536151051544,
+        0
+      ],
+      "renderStats": {
+        "fps": 60.001983536645845,
+        "draw_calls": 4,
+        "triangles": 1269332,
+        "cpu_frame_median_ms": 0.40000000037252903,
+        "cpu_frame_p95_ms": 2.299999998882413
+      }
+    },
+    "sit": {
+      "action": "sit",
+      "phase": "idle",
+      "face": {
+        "leftOpen": 0.9199999999999999,
+        "rightOpen": 0.9199999999999999,
+        "mouthOpen": 0,
+        "gazeX": -0.9999999999999997,
+        "gazeY": 0.5976731981871224,
+        "smile": 0.08,
+        "surprised": false,
+        "sad": false,
+        "sleepy": false,
+        "browLift": 0,
+        "browTilt": 0,
+        "expression": "neutral"
+      },
+      "contact": [
+        0,
+        0.319610427498021,
+        0
+      ],
+      "renderStats": {
+        "fps": 60.004959087527894,
+        "draw_calls": 4,
+        "triangles": 1269332,
+        "cpu_frame_median_ms": 0.3999999985098839,
+        "cpu_frame_p95_ms": 2.799999998882413
+      }
+    },
+    "lie": {
+      "action": "lie",
+      "phase": "idle",
+      "face": {
+        "leftOpen": 0.9199978703028744,
+        "rightOpen": 0.9199978703028744,
+        "mouthOpen": 0,
+        "gazeX": -0.9999999999999997,
+        "gazeY": 0.5976731744422026,
+        "smile": 0.08,
+        "surprised": false,
+        "sad": false,
+        "sleepy": false,
+        "browLift": 0,
+        "browTilt": 0,
+        "expression": "neutral"
+      },
+      "contact": [
+        0,
+        0.0838142094995476,
+        0
+      ],
+      "renderStats": {
+        "fps": 60.004959087527894,
+        "draw_calls": 4,
+        "triangles": 1269332,
+        "cpu_frame_median_ms": 0.3999999985098839,
+        "cpu_frame_p95_ms": 2.799999998882413
+      }
+    },
+    "phase-only": {
+      "action": "idle",
+      "phase": "speaking",
+      "face": {
+        "leftOpen": 0.9199999999999999,
+        "rightOpen": 0.9199999999999999,
+        "mouthOpen": 0,
+        "gazeX": -0.9999999999999997,
+        "gazeY": 0.5976731744409707,
+        "smile": 0.08,
+        "surprised": false,
+        "sad": false,
+        "sleepy": false,
+        "browLift": 0,
+        "browTilt": 0,
+        "expression": "neutral"
+      },
+      "contact": [
+        0,
+        0.00473924623355448,
+        0
+      ],
+      "renderStats": {
+        "fps": 60.00198353664583,
+        "draw_calls": 4,
+        "triangles": 1269332,
+        "cpu_frame_median_ms": 0.30000000074505806,
+        "cpu_frame_p95_ms": 2.799999998882413
+      }
+    },
+    "speech": {
+      "action": "idle",
+      "phase": "speaking",
+      "face": {
+        "leftOpen": 0.9199999999999999,
+        "rightOpen": 0.9199999999999999,
+        "mouthOpen": 0.7917271398215602,
+        "gazeX": -0.9999999999999997,
+        "gazeY": 0.5976731744409707,
+        "smile": 0.08,
+        "surprised": false,
+        "sad": false,
+        "sleepy": false,
+        "browLift": 0,
+        "browTilt": 0,
+        "expression": "neutral"
+      },
+      "contact": [
+        0,
+        0.004629615147300285,
+        0
+      ],
+      "renderStats": {
+        "fps": 60.00198353664583,
+        "draw_calls": 4,
+        "triangles": 1269332,
+        "cpu_frame_median_ms": 0.30000000074505806,
+        "cpu_frame_p95_ms": 2.799999998882413
+      }
+    },
+    "cancelled": {
+      "action": "idle",
+      "phase": "speaking",
+      "face": {
+        "leftOpen": 0.9199999999999999,
+        "rightOpen": 0.9199999999999999,
+        "mouthOpen": 0,
+        "gazeX": -0.9999999999999997,
+        "gazeY": 0.5976731744409707,
+        "smile": 0.08,
+        "surprised": false,
+        "sad": false,
+        "sleepy": false,
+        "browLift": 0,
+        "browTilt": 0,
+        "expression": "neutral"
+      },
+      "contact": [
+        0,
+        0.004118679617367145,
+        0
+      ],
+      "renderStats": {
+        "fps": 60.00198353664583,
+        "draw_calls": 4,
+        "triangles": 1269332,
+        "cpu_frame_median_ms": 0.30000000074505806,
+        "cpu_frame_p95_ms": 2.799999998882413
+      }
+    },
+    "resumed": {
+      "action": "idle",
+      "phase": "idle",
+      "face": {
+        "leftOpen": 0.7286400000000017,
+        "rightOpen": 0.7286400000000017,
+        "mouthOpen": 0,
+        "gazeX": -0.9999999999999998,
+        "gazeY": 0.5976731744409706,
+        "smile": 0.8987777366556684,
+        "surprised": false,
+        "sad": false,
+        "sleepy": false,
+        "browLift": 0.24985294359850296,
+        "browTilt": 0,
+        "expression": "amused"
+      },
+      "contact": [
+        0,
+        0.0012332237637771263,
+        0
+      ],
+      "renderStats": {
+        "fps": 52.56372111474759,
+        "draw_calls": 4,
+        "triangles": 1269332,
+        "cpu_frame_median_ms": 0.30000000074505806,
+        "cpu_frame_p95_ms": 2.400000000372529
+      }
+    }
+  },
+  "captures": [
+    "assets\\rin\\blender\\production-v4\\review\\desktop-wave.png",
+    "assets\\rin\\blender\\production-v4\\review\\desktop-run.png",
+    "assets\\rin\\blender\\production-v4\\review\\desktop-sit.png",
+    "assets\\rin\\blender\\production-v4\\review\\desktop-lie.png",
+    "assets\\rin\\blender\\production-v4\\review\\desktop-speech.png",
+    "assets\\rin\\blender\\production-v4\\review\\desktop-cancelled.png",
+    "assets\\rin\\blender\\production-v4\\review\\desktop-resumed.png"
+  ],
+  "connected_to_revised_model": true,
+  "transparent_body_mask": true,
+  "resized": true,
+  "fast_move_uses_running": true,
+  "speaking_label_silent": true,
+  "audio_moves_visible_mouth": true,
+  "cancel_closes_mouth": true,
+  "hidden": true,
+  "hide_show_works": true,
+  "desktop": {
+    "receiving": true,
+    "error": null,
+    "animation": "idle",
+    "renderer": "native3d",
+    "hit_mask_ready": true,
+    "grounded": true,
+    "render_fps": 52.6,
+    "triangles": 1269332
+  },
+  "seconds": 10.49,
+  "ok": true
+}

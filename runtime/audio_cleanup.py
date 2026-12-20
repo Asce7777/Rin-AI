@@ -8,43 +8,51 @@ from __future__ import annotations
 
 import os
 import shutil
+import errno
 from pathlib import Path
-from typing import Iterable, Tuple
 
 
 def _pid_is_alive(pid: int) -> bool:
     """Best-effort check whether a PID is still running.
 
     Cross-platform: on POSIX uses ``os.kill(pid, 0)``; on Windows uses
-    ``OpenProcess`` + ``GetExitCodeProcess``. Returns False on any error so
-    the caller's safe default is "treat as dead and clean up".
+    ``OpenProcess`` + ``GetExitCodeProcess``. Unknown/inaccessible processes
+    are treated as alive: cleanup must not delete another process's audio.
     """
     if pid <= 0:
         return False
     try:
         if os.name == "nt":
             import ctypes
+            from ctypes import wintypes
             PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
             STILL_ACTIVE = 259
-            kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+            kernel32.OpenProcess.restype = wintypes.HANDLE
+            kernel32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+            kernel32.GetExitCodeProcess.restype = wintypes.BOOL
+            kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+            kernel32.CloseHandle.restype = wintypes.BOOL
             h = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
             if not h:
-                return False
+                # ERROR_INVALID_PARAMETER is returned for a nonexistent PID.
+                # Access denied and other failures do not establish death.
+                return ctypes.get_last_error() != 87
             try:
-                exit_code = ctypes.c_ulong()
+                exit_code = wintypes.DWORD()
                 if not kernel32.GetExitCodeProcess(h, ctypes.byref(exit_code)):
-                    return False
+                    return True
                 return exit_code.value == STILL_ACTIVE
             finally:
                 kernel32.CloseHandle(h)
         else:
             os.kill(pid, 0)
             return True
-    except (OSError, PermissionError):
-        # On POSIX, EPERM means the pid is alive but owned by someone else.
-        return True
+    except OSError as exc:
+        return exc.errno != errno.ESRCH
     except Exception:
-        return False
+        return True
 
 
 def cleanup_flat_tts_dir(
@@ -105,6 +113,9 @@ def cleanup_pid_tts_dirs(
 
     removed = 0
     for entry in root_dir.iterdir():
+        # Do not follow junctions/symlinks into audio owned outside this root.
+        if entry.is_symlink() or (hasattr(entry, "is_junction") and entry.is_junction()):
+            continue
         if not entry.is_dir() or not entry.name.startswith("pid_"):
             if (
                 entry.is_file()

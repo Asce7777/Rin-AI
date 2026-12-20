@@ -1,0 +1,502 @@
+{
+  "blender": "5.2.2 LTS",
+  "source": "assets\\rin\\imports\\Meshy_AI_Rin_Anime_FrontView_1018220220_image-to-3d-texture.glb",
+  "source_sha256": "6c468e97b5d60f46a2df56cf081b254d7c8b426e9db61f47fccffda15a106cfd",
+  "source_unchanged": true,
+  "vertices": 689007,
+  "triangles": 1269332,
+  "coordinate_system": "Blender: +Z up, -Y front. GLB: +Y up, +Z front.",
+  "normalization": {
+    "height_m": 1.7,
+    "scale": 0.8929875041156379,
+    "offset": [
+      8.098781108856201e-05,
+      -0.00025650113821029663,
+      -0.9526259899139404
+    ]
+  },
+  "bones": {
+    "Root": {
+      "head": [
+        0,
+        0,
+        0
+      ],
+      "tail": [
+        0,
+        0,
+        0.15
+      ],
+      "parent": null,
+      "deform": false
+    },
+    "Hips": {
+      "head": [
+        0,
+        0.008,
+        0.985
+      ],
+      "tail": [
+        0,
+        0.005,
+        1.075
+      ],
+      "parent": "Root",
+      "deform": true
+    },
+    "Spine": {
+      "head": [
+        0,
+        0.005,
+        1.075
+      ],
+      "tail": [
+        0,
+        0.008,
+        1.18
+      ],
+      "parent": "Hips",
+      "deform": true
+    },
+    "Chest": {
+      "head": [
+        0,
+        0.008,
+        1.18
+      ],
+      "tail": [
+        0,
+        0.008,
+        1.335
+      ],
+      "parent": "Spine",
+      "deform": true
+    },
+    "Neck": {
+      "head": [
+        0,
+        0.008,
+        1.335
+      ],
+      "tail": [
+        0,
+        -0.005,
+        1.435
+      ],
+      "parent": "Chest",
+      "deform": true
+    },
+    "Head": {
+      "head": [
+        0,
+        -0.005,
+        1.435
+      ],
+      "tail": [
+        0,
+        -0.005,
+        1.635
+      ],
+      "parent": "Neck",
+      "deform": true
+    },
+    "Shoulder.L": {
+      "head": [
+        0.025,
+        0.008,
+        1.315
+      ],
+      "tail": [
+        0.134,
+        0.008,
+        1.305
+      ],
+      "parent": "Chest",
+      "deform": true
+    },
+    "UpperArm.L": {
+      "head": [
+        0.134,
+        0.008,
+        1.305
+      ],
+      "tail": [
+        0.226,
+        0.006,
+        1.135
+      ],
+      "parent": "Shoulder.L",
+      "deform": true
+    },
+    "Forearm.L": {
+      "head": [
+        0.226,
+        0.006,
+        1.135
+      ],
+      "tail": [
+        0.307,
+        -0.018,
+        0.975
+      ],
+      "parent": "UpperArm.L",
+      "deform": true
+    },
+    "Hand.L": {
+      "head": [
+        0.307,
+        -0.018,
+        0.975
+      ],
+      "tail": [
+        0.34,
+        -0.021,
+        0.89
+      ],
+      "parent": "Forearm.L",
+      "deform": true
+    },
+    "Thigh.L": {
+      "head": [
+        0.079,
+        0.009,
+        0.985
+      ],
+      "tail": [
+        0.098,
+        -0.023,
+        0.585
+      ],
+      "parent": "Hips",
+      "deform": true
+    },
+    "Shin.L": {
+      "head": [
+        0.098,
+        -0.023,
+        0.585
+      ],
+      "tail": [
+        0.125,
+        0.02,
+        0.175
+      ],
+      "parent": "Thigh.L",
+      "deform": true
+    },
+    "Foot.L": {
+      "head": [
+        0.125,
+        0.02,
+        0.175
+      ],
+      "tail": [
+        0.125,
+        -0.094,
+        0.063
+      ],
+      "parent": "Shin.L",
+      "deform": true
+    },
+    "Toes.L": {
+      "head": [
+        0.125,
+        -0.094,
+        0.063
+      ],
+      "tail": [
+        0.125,
+        -0.143,
+        0.055
+      ],
+      "parent": "Foot.L",
+      "deform": true
+    },
+    "Shoulder.R": {
+      "head": [
+        -0.025,
+        0.008,
+        1.315
+      ],
+      "tail": [
+        -0.134,
+        0.008,
+        1.305
+      ],
+      "parent": "Chest",
+      "deform": true
+    },
+    "UpperArm.R": {
+      "head": [
+        -0.134,
+        0.008,
+        1.305
+      ],
+      "tail": [
+        -0.226,
+        0.006,
+        1.135
+      ],
+      "parent": "Shoulder.R",
+      "deform": true
+    },
+    "Forearm.R": {
+      "head": [
+        -0.226,
+        0.006,
+        1.135
+      ],
+      "tail": [
+        -0.307,
+        -0.018,
+        0.975
+      ],
+      "parent": "UpperArm.R",
+      "deform": true
+    },
+    "Hand.R": {
+      "head": [
+        -0.307,
+        -0.018,
+        0.975
+      ],
+      "tail": [
+        -0.34,
+        -0.021,
+        0.89
+      ],
+      "parent": "Forearm.R",
+      "deform": true
+    },
+    "Thigh.R": {
+      "head": [
+        -0.079,
+        0.009,
+        0.985
+      ],
+      "tail": [
+        -0.098,
+        -0.023,
+        0.585
+      ],
+      "parent": "Hips",
+      "deform": true
+    },
+    "Shin.R": {
+      "head": [
+        -0.098,
+        -0.023,
+        0.585
+      ],
+      "tail": [
+        -0.125,
+        0.02,
+        0.175
+      ],
+      "parent": "Thigh.R",
+      "deform": true
+    },
+    "Foot.R": {
+      "head": [
+        -0.125,
+        0.02,
+        0.175
+      ],
+      "tail": [
+        -0.125,
+        -0.094,
+        0.063
+      ],
+      "parent": "Shin.R",
+      "deform": true
+    },
+    "Toes.R": {
+      "head": [
+        -0.125,
+        -0.094,
+        0.063
+      ],
+      "tail": [
+        -0.125,
+        -0.143,
+        0.055
+      ],
+      "parent": "Foot.R",
+      "deform": true
+    }
+  },
+  "weights": {
+    "unweighted_vertices": 0,
+    "max_influences": 4,
+    "max_discarded_influence": 0.007540464401245117,
+    "weight_sum_min": 0.9999999999999998,
+    "weight_sum_max": 1.0000000000000002
+  },
+  "weight_proxy_vertices": 21843,
+  "normal_map_strength": 0.45,
+  "actions": {
+    "Idle": 8,
+    "Wave": 3,
+    "LookAround": 6,
+    "WalkInPlace": 1
+  },
+  "pose_checks": {
+    "Rest": {
+      "edge_ratio_percentiles": {
+        "p1": 0.9999930262565613,
+        "p50": 1.0,
+        "p95": 1.0,
+        "p99": 1.0000067949295044,
+        "max": 1.0004655122756958
+      },
+      "edges_over_2x": 0,
+      "edges_over_4x": 0,
+      "min_height_m": 1.9944059737042608e-09,
+      "bounds": [
+        [
+          -0.3691904842853546,
+          -0.15034383535385132,
+          1.9944059737042608e-09
+        ],
+        [
+          0.3691904842853546,
+          0.15034379065036774,
+          1.6999998092651367
+        ]
+      ],
+      "max_vertex_displacement_m": 1.6858756168858235e-07
+    },
+    "Wave": {
+      "edge_ratio_percentiles": {
+        "p1": 0.8424406737089157,
+        "p50": 1.0,
+        "p95": 1.016121208667755,
+        "p99": 1.2321193575859068,
+        "max": 18.81917953491211
+      },
+      "edges_over_2x": 2994,
+      "edges_over_4x": 160,
+      "min_height_m": 1.9944059737042608e-09,
+      "bounds": [
+        [
+          -0.3680018484592438,
+          -0.15034383535385132,
+          1.9944059737042608e-09
+        ],
+        [
+          0.578769326210022,
+          0.15034379065036774,
+          1.69969642162323
+        ]
+      ]
+    },
+    "LookAround": {
+      "edge_ratio_percentiles": {
+        "p1": 0.9638865220546723,
+        "p50": 1.0,
+        "p95": 1.0032128751277924,
+        "p99": 1.0513200414180757,
+        "max": 3.9619157314300537
+      },
+      "edges_over_2x": 296,
+      "edges_over_4x": 0,
+      "min_height_m": 1.9944059737042608e-09,
+      "bounds": [
+        [
+          -0.3680018484592438,
+          -0.15034383535385132,
+          1.9944059737042608e-09
+        ],
+        [
+          0.3700970709323883,
+          0.15034379065036774,
+          1.6999998092651367
+        ]
+      ]
+    },
+    "ElbowTest": {
+      "edge_ratio_percentiles": {
+        "p1": 0.7988802260160446,
+        "p50": 1.0,
+        "p95": 1.031248366832733,
+        "p99": 1.213013814687729,
+        "max": 8.81943416595459
+      },
+      "edges_over_2x": 569,
+      "edges_over_4x": 5,
+      "min_height_m": 1.9944059737042608e-09,
+      "bounds": [
+        [
+          -0.3691905736923218,
+          -0.3706827163696289,
+          1.9944059737042608e-09
+        ],
+        [
+          0.559607982635498,
+          0.15034379065036774,
+          1.6999998092651367
+        ]
+      ]
+    },
+    "KneeTest": {
+      "edge_ratio_percentiles": {
+        "p1": 0.8594355005025864,
+        "p50": 1.0,
+        "p95": 1.0000100135803223,
+        "p99": 1.1212802934646602,
+        "max": 5.952263832092285
+      },
+      "edges_over_2x": 540,
+      "edges_over_4x": 3,
+      "min_height_m": 0.00014998976257629693,
+      "bounds": [
+        [
+          -0.3691904842853546,
+          -0.29016852378845215,
+          0.00014998976257629693
+        ],
+        [
+          0.3691904842853546,
+          0.20082798600196838,
+          1.6999998092651367
+        ]
+      ]
+    },
+    "WalkInPlace": {
+      "edge_ratio_percentiles": {
+        "p1": 0.9889201885461807,
+        "p50": 1.0000001192092896,
+        "p95": 1.0032883882522583,
+        "p99": 1.0126089704036714,
+        "max": 1.9709999561309814
+      },
+      "edges_over_2x": 0,
+      "edges_over_4x": 0,
+      "min_height_m": -7.904379373258053e-09,
+      "bounds": [
+        [
+          -0.36844420433044434,
+          -0.15130260586738586,
+          -7.904379373258053e-09
+        ],
+        [
+          0.36984938383102417,
+          0.36276426911354065,
+          1.6999998092651367
+        ]
+      ]
+    }
+  },
+  "outputs": [
+    "assets\\rin\\blender\\rin-body-rig-v1.blend",
+    "assets\\rin\\blender\\rin-body-rig-v1.glb"
+  ],
+  "limitations": [
+    "Body FK rig; rigid hands, no individual finger animation.",
+    "Large arm/knee poses can still distort small jacket/accessory regions.",
+    "No independent eyeballs, blink shapes, mouth interior or lip-sync shapes.",
+    "WalkInPlace is a preview cycle and needs foot-plant refinement for locomotion.",
+    "Full-resolution asset requires separate runtime profiling/optimization.",
+    "Source texture projection artifacts on hair and face remain."
+  ]
+}

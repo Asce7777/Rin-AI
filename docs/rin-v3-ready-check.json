@@ -1,0 +1,19 @@
+{
+  "connected": true,
+  "renderer": "native3d",
+  "model": "Rin Studio v3",
+  "model_asset": "../blender/production-v3/rin-runtime-v3.glb",
+  "source_triangles": 390216,
+  "host_pid": 23952,
+  "error": null,
+  "desktop": {
+    "receiving": true,
+    "render_fps": 60.0,
+    "hit_mask_ready": true,
+    "visible": true,
+    "animation": "sit",
+    "error": null
+  },
+  "asset_sha256": "4d7f1563feda273cbd4b444080f9f1ea2165c03bde196e86e0e18c3d7f516db5",
+  "ok": true
+}

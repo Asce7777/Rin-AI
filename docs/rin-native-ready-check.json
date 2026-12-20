@@ -1,0 +1,21 @@
+{
+  "connected": true,
+  "renderer": "native3d",
+  "model": "Rin face v2",
+  "model_asset": "../blender/face-v2/rin-face-v2.glb",
+  "facial_controls": "runtime material; not GLB morph targets",
+  "source_triangles": 1269332,
+  "host_pid": 27352,
+  "error": null,
+  "desktop": {
+    "renderer": "native3d",
+    "receiving": true,
+    "render_fps": 60.0,
+    "hit_mask_ready": true,
+    "animation": "held",
+    "visible": true,
+    "error": null
+  },
+  "mode": "Desktop host only; Start Rin.cmd starts the existing AI and connects to it.",
+  "ok": true
+}

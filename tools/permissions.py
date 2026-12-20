@@ -26,7 +26,9 @@ _DENIED_NAME_RE = re.compile(
     r"|.*\.(?:db|db-wal|db-shm|db-journal|sqlite|sqlite3|pem|key|pfx|p12))$",
     re.IGNORECASE,
 )
-_DENIED_DIRS = {".git", ".venv", "memory_db", "memory_chroma", "voice_db"}
+# logs/ and log_archive/ hold the tool audit trail and session transcripts: tool
+# arguments, result previews and clipboard previews that must not be read back.
+_DENIED_DIRS = {".git", ".venv", ".avatar", ".rin", "memory_db", "memory_chroma", "voice_db", "logs", "log_archive"}
 
 
 def default_permissions(workspace_root: Path) -> ToolPermissions:
@@ -70,15 +72,3 @@ def is_path_allowed(path: Path, allowed_roots: Iterable[Path]) -> bool:
         if r == p or r in p.parents:
             return True
     return False
-
-
-def total_arg_bytes(args: object) -> int:
-    if isinstance(args, str):
-        return len(args.encode("utf-8", errors="ignore"))
-    if isinstance(args, bytes):
-        return len(args)
-    if isinstance(args, dict):
-        return sum(total_arg_bytes(k) + total_arg_bytes(v) for k, v in args.items())
-    if isinstance(args, (list, tuple)):
-        return sum(total_arg_bytes(v) for v in args)
-    return 0

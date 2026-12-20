@@ -52,17 +52,20 @@ def prewarm_synthesizer(speech_config) -> None:
     _release_synthesizer(speech_config, synth)
 
 
-def _write_trimmed_wav(audio_data: bytes, out_path: Path) -> None:
+def _write_trimmed_wav(audio_data: bytes, out_path: Path) -> float:
     """Write Azure's RIFF bytes to ``out_path`` minus the padded silence."""
     try:
         import soundfile as sf
-        from audio.trim import sentence_pause_s, trim_silence
+        from audio.trim import sentence_pause_s, silence_bounds
 
         samples, rate = sf.read(io.BytesIO(audio_data), dtype="float32")
-        sf.write(str(out_path), trim_silence(samples, rate, pause_s=sentence_pause_s()), rate, subtype="PCM_16")
+        start, end = silence_bounds(samples, rate, pause_s=sentence_pause_s())
+        sf.write(str(out_path), samples[start:end], rate, subtype="PCM_16")
+        return start / rate
     except Exception as e:
         print(f"[TTS] silence trim skipped: {e}")
         out_path.write_bytes(audio_data)
+        return 0.0
 
 
 def resolve_tone(tone: Optional[Union[str, "EmotionalTone"]]) -> Optional["EmotionalTone"]:
@@ -108,37 +111,52 @@ def synthesize_to_wav_file(
 
     synth = _acquire_synthesizer(speech_config)
 
-    resolved = resolve_tone(tone)
-    result = None
-    if resolved is not None:
-        try:
-            from audio.ssml import wrap_ssml_enhanced
-            ssml = wrap_ssml_enhanced(
-                text,
-                resolved,
-                voice,
-                mood_energy=mood_energy,
-                mood_valence=mood_valence,
-            )
-            result = synth.speak_ssml_async(ssml).get()
-        except Exception as e:
-            print(f"[TTS] SSML synthesis failed, retrying as plain text: {e}")
-            result = None
-    if result is None or result.reason != speechsdk.ResultReason.SynthesizingAudioCompleted:
-        # Plain-text path (no tone, or the SSML attempt failed/canceled).
-        result = synth.speak_text_async(text).get()
+    events = []
+    signal = getattr(synth, "viseme_received", None)
+    attached, healthy = False, False
 
-    if result.reason != speechsdk.ResultReason.SynthesizingAudioCompleted:
-        if result.reason == speechsdk.ResultReason.Canceled:
+    def on_viseme(event):
+        if len(events) < 4096:
+            events.append((float(event.audio_offset) / 10_000_000, int(event.viseme_id)))
+
+    try:
+        if signal is not None:
             try:
-                cancel = speechsdk.SpeechSynthesisCancellationDetails.from_result(result)
-                print(f"[TTS] synthesis canceled: {cancel.reason} | {cancel.error_details}")
+                signal.connect(on_viseme)
+                attached = True
+            except Exception as exc:
+                print(f"[TTS] Viseme events unavailable; using the playback envelope: {exc}")
+        resolved = resolve_tone(tone)
+        result = None
+        if resolved is not None:
+            try:
+                from audio.ssml import wrap_ssml_enhanced
+                ssml = wrap_ssml_enhanced(text, resolved, voice, mood_energy=mood_energy,
+                                          mood_valence=mood_valence, add_jitter=False)
+                result = synth.speak_ssml_async(ssml).get()
+            except Exception as e:
+                print(f"[TTS] SSML synthesis failed, retrying as plain text: {e}")
+        if result is None or result.reason != speechsdk.ResultReason.SynthesizingAudioCompleted:
+            if result is not None:
+                print(f"[TTS] SSML result={result.reason}; retrying plain text (prosody may differ)")
+            events.clear()  # discarded attempt has a different audio timeline
+            result = synth.speak_text_async(text).get()
+        if result.reason != speechsdk.ResultReason.SynthesizingAudioCompleted:
+            cancel = getattr(result, "cancellation_details", None)
+            print(f"[TTS] synthesis failed: {result.reason} | {getattr(cancel, 'error_details', '')}")
+            return None
+        removed_lead = _write_trimmed_wav(result.audio_data, out_path)
+        from audio.visemes import remember
+        remember(str(out_path), events, removed_lead)
+        healthy = True
+        return str(out_path)
+    finally:
+        if attached:
+            try:
+                signal.disconnect(on_viseme)
             except Exception:
-                print("[TTS] synthesis canceled (no details)")
-        else:
-            print(f"[TTS] synthesis failed: {result.reason}")
-        # Not returned to the pool: its connection may be the thing that broke.
-        return None
-    _release_synthesizer(speech_config, synth)
-    _write_trimmed_wav(result.audio_data, out_path)
-    return str(out_path)
+                healthy = False
+        # Disconnect callbacks BEFORE making the synthesizer available to
+        # another thread; otherwise one chunk can capture the next's events.
+        if healthy:
+            _release_synthesizer(speech_config, synth)

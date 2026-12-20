@@ -152,6 +152,14 @@ class TranscriptFilter:
 
         text_lower = text_clean.lower().strip()
 
+        # Digital silence cannot contain a spoken confirmation. Keep the
+        # short-answer allowance for quiet or uncertain speech, but do not
+        # let a hallucinated "yes" on an all-zero buffer authorize a turn.
+        if audio_rms == 0:
+            return FilterVerdict(text=text_clean, is_hallucination=True,
+                                 reason="silent_audio", confidence=1.0,
+                                 signals={"low_energy": 1.0})
+
         # Never filter known legitimate short answers
         if text_lower.rstrip(".!?,") in _ALWAYS_ALLOW or text_lower in _ALWAYS_ALLOW:
             self._record(text_lower)

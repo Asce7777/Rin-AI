@@ -1,0 +1,27 @@
+{
+  "ok": true,
+  "model": "rin-full-quality-v4",
+  "sha256": "2e41f78ca18e8a9e9aa5e1c99b8aa09fc63ab5fb7f29c84eb83153f8410bd31e",
+  "triangles": 1269332,
+  "runtime_color_size": 8192,
+  "deform_joints": 56,
+  "finger_joints": 30,
+  "python_regression_tests_passed": 250,
+  "gltf_errors": 0,
+  "gltf_warnings": 0,
+  "checks": {
+    "detail": "docs/rin-v4-detail-check.json",
+    "blender": "docs/rin-v4-blender-check.json",
+    "motion": "docs/rin-v4-motion-check.json",
+    "gait-clock": "docs/rin-v4-gait-clock-check.json",
+    "integration": "docs/rin-v4-integration-check.json",
+    "desktop": "docs/rin-v4-desktop-check.json",
+    "brain": "docs/rin-v4-brain-check.json",
+    "ready": "docs/rin-v4-ready-check.json"
+  },
+  "limitations": [
+    "Meshy surface topology remains; extreme garment poses can expose its limits.",
+    "Hair and jacket use weighted spring bones; cloth/hair collision simulation is not implemented.",
+    "Painted eye/gaze and mouth interior remain runtime facial material effects."
+  ]
+}

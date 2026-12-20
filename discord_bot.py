@@ -7,7 +7,6 @@ import os
 import queue
 import threading
 import time
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, Optional, Tuple
 
@@ -56,6 +55,8 @@ _screen_ctx_discord = None
 _screen_stop_discord: threading.Event = threading.Event()
 _screen_thread_discord: Optional[threading.Thread] = None
 _startup_done = False
+_reminder_stop_discord = threading.Event()
+_reminder_task_discord: Optional[asyncio.Task] = None
 
 
 def _touch_ollama_activity() -> None:
@@ -76,6 +77,7 @@ from runtime.streaming_tts import split_into_sentence_chunks as _split_into_sent
 
 
 from discord_app.messaging import (
+    addressed_text,
     split_discord_message as _split_discord_message,
     send_discord_message as _send_discord_message,
 )
@@ -84,7 +86,6 @@ from discord_app.messaging import (
 from config import (
     DISCORD_BOT_TOKEN,
     DISCORD_COMMAND_PREFIX,
-    DISCORD_USE_VOICE_ID,
     DISCORD_SINGLE_TURN_MODE,
     DISCORD_VOICE_SAMPLE_RATE,
     DISCORD_VOICE_MIN_SECONDS,
@@ -94,64 +95,34 @@ from config import (
     DISCORD_EOT_SILENCE_WRITES,
     DISCORD_WHISPER_MODEL,
     DISCORD_WHISPER_BEAM_SIZE,
+    DISCORD_WHISPER_HOTWORDS,
     DISCORD_WHISPER_CONDITION_ON_PREV,
     DISCORD_WHISPER_INITIAL_PROMPT,
-    DISCORD_AUDIO_HIGH_PASS,
-    DISCORD_AUDIO_NOISE_GATE,
-    DISCORD_AUDIO_NORMALIZE,
-    DISCORD_AUDIO_NOISE_GATE_THRESHOLD,
-    DISCORD_AUDIO_HIGH_PASS_CUTOFF,
     STT_HALLUCINATION_FILTER,
     DISCORD_DEBUG,
     DISCORD_TTS_KEEP_FILES,
-    DISCORD_SLEEP_LOG,
-    DISCORD_SLEEP_LOG_DIR,
-    TOOLS_ENABLED,
-    TOOLS_AUDIT_DIR,
-    LOG_RETENTION_DAYS,
-    LOG_MAX_FILES,
-    LOG_ARCHIVE_ENABLED,
-    LOG_ARCHIVE_DIR,
     MEMORY_ENABLED,
-    MEMORY_MAX_CONTEXT_ITEMS,
     MEMORY_DB_DIR,
     MEMORY_BACKEND,
     MEMORY_SQLITE_PATH,
-    MEMORY_STORE_ASSISTANT_COMMITMENTS,
-    RAG_ENABLED,
-    RAG_TOP_K,
-    RAG_MIN_SCORE,
-    DEFAULT_STT_MODE,
-    DEFAULT_CHAT_MODE,
-    OPENAI_CHAT_MODEL,
     OLLAMA_HOST,
     OLLAMA_AUTO_START,
     OLLAMA_AUTO_PULL,
-    OLLAMA_WARMUP,
     OLLAMA_IDLE_UNLOAD_SECONDS,
     OLLAMA_KEEP_ALIVE,
     OLLAMA_NUM_CTX,
     LOCAL_MODEL_NAME,
-    BRAIN_FALLBACK_TO_CLOUD,
     PRINT_ROUTER_DEBUG,
     SCREEN_AWARENESS_ENABLED,
     SCREEN_AWARENESS_IN_DISCORD,
     SCREEN_GAME_MODE,
     VOICE_ID_ENABLED,
     VOICE_DB_DIR,
-    VOICE_MATCH_THRESHOLD,
-    VOICE_MATCH_THRESHOLD_ECAPA,
-    VOICE_MATCH_THRESHOLD_MAX,
-    VOICE_MATCH_THRESHOLD_MAX_ECAPA,
-    VOICE_MATCH_THRESHOLD_GUARD,
-    VOICE_MATCH_THRESHOLD_GUARD_ECAPA,
-    VOICE_CALIB_SIGMA,
     VOICE_EMB_HISTORY,
     VOICE_EMB_UPDATE_MIN_SCORE,
     AZURE_VOICE,
     VOICE_MIN_SECONDS,
     VOICE_ENROLL_MIN_SECONDS,
-    VOICE_ENROLL_PHRASES,
     VOICE_EMBED_BACKEND,
     VOICE_EMBED_MODEL,
     VOICE_EMBED_DEVICE,
@@ -159,13 +130,11 @@ from config import (
     LOCAL_WHISPER_LANGUAGE,
     LOCAL_WHISPER_DEVICE,
     LOCAL_WHISPER_COMPUTE_TYPE,
-    LOCAL_WHISPER_BEAM_SIZE,
     LOCAL_WHISPER_TEMPERATURE,
     LOCAL_WHISPER_CPU_FALLBACK,
     LOCAL_WHISPER_CPU_FALLBACK_COMPUTE,
     LOCAL_WHISPER_CPU_FALLBACK_MIN_SECONDS,
     LOCAL_WHISPER_VAD_FILTER,
-    LOCAL_WHISPER_CONDITION_ON_PREV,
     WAKEWORD_CHUNK_SAMPLES,
     WAKEWORD_THRESHOLD,
     WAKEWORD_HOLD_CHUNKS,
@@ -180,12 +149,15 @@ from tools.bootstrap import build_tool_executor
 from brains.local_brain import OllamaConfig
 from tools import ToolExecutor
 from voice import VoiceRecognizer, VoiceProfileStore
+from voice.thresholds import voice_threshold
 from memory import MemoryStore, get_memory_store
 from local_stt_faster_whisper import FasterWhisperSTT
 from runtime.text_turn import process_text_turn
 from runtime import session_log
 from runtime.voice_identity import (
     apply_voice_match_to_state,
+    change_voice_user,
+    clear_voice_match,
     compute_acceptance_thresholds,
     should_accept_voice_match,
 )
@@ -223,8 +195,6 @@ from audio.reactions import is_reaction_clip
 from discord_app.audio_pipeline import (
     VoiceSegment,
     discord_audio_preprocessor as _discord_audio_preprocessor,
-    calibrated_threshold as _calibrated_threshold,
-    voice_threshold as _voice_threshold,
 )
 from discord_app.identity_link import (
     discord_user_label as _discord_user_label,
@@ -232,7 +202,6 @@ from discord_app.identity_link import (
 from discord_app.permissions import (
     allow_discord_context as _allow_discord_context,
     allow_tools_for_discord_text as _allow_tools_for_discord_text,
-    is_protected_canonical as _is_protected_canonical,
 )
 from discord_app.permissions import allow_tools_for_discord as _allow_tools_for_discord_impl
 from discord_app.state import IDENTITY, _states, get_state_for_canonical
@@ -306,6 +275,7 @@ class DiscordVoiceRouter(voice_recv.AudioSink):
         self.call_openai_stream = call_openai_stream
 
         self._buffers: Dict[str, list[np.ndarray]] = {}
+        self._buffer_sample_counts: Dict[str, int] = {}
         self._silence_frames: Dict[str, int] = {}
         self._in_speech: Dict[str, bool] = {}
         self._user_labels: Dict[str, str] = {}
@@ -509,6 +479,7 @@ class DiscordVoiceRouter(voice_recv.AudioSink):
             if self._single_turn_mode and not (self._sleeping and _FLAGS.sleep_log_enabled):
                 if self._processing_user == uid and (self._processing or self._queued_count > 0):
                     self._buffers[uid] = []
+                    self._buffer_sample_counts[uid] = 0
                     self._silence_frames[uid] = 0
                     self._in_speech[uid] = False
                     now_drop = time.time()
@@ -519,6 +490,7 @@ class DiscordVoiceRouter(voice_recv.AudioSink):
                     return
             buf = self._buffers.setdefault(uid, [])
             buf.append(samples)
+            sample_count = self._buffer_sample_counts.get(uid, 0) + samples.size
             silence = self._silence_frames.get(uid, 0)
             in_speech = self._in_speech.get(uid, False)
             if rms > DISCORD_VOICE_RMS_THRESHOLD:
@@ -528,6 +500,19 @@ class DiscordVoiceRouter(voice_recv.AudioSink):
                 silence += 1
             self._in_speech[uid] = in_speech
             self._silence_frames[uid] = silence
+            if not in_speech:
+                # Keep only 300ms before speech. An idle Discord connection
+                # can otherwise accumulate minutes of silence per user and
+                # feed it all into the next transcription.
+                pre_roll_samples = int(DISCORD_VOICE_SAMPLE_RATE * 2 * 0.3)
+                while sample_count > pre_roll_samples and buf:
+                    excess = sample_count - pre_roll_samples
+                    if buf[0].size <= excess:
+                        sample_count -= buf.pop(0).size
+                    else:
+                        buf[0] = buf[0][excess:].copy()
+                        sample_count -= excess
+            self._buffer_sample_counts[uid] = sample_count
 
             if self._rin_speaking and rms > DISCORD_BARGE_RMS_THRESHOLD:
                 self._barge_run += 1
@@ -544,16 +529,20 @@ class DiscordVoiceRouter(voice_recv.AudioSink):
             else:
                 self._barge_run = 0
 
-            if in_speech and silence >= DISCORD_EOT_SILENCE_WRITES:
+            from config import MAX_TURN_SECONDS
+            reached_limit = sample_count >= max(1, int(MAX_TURN_SECONDS * DISCORD_VOICE_SAMPLE_RATE * 2))
+            if in_speech and (silence >= DISCORD_EOT_SILENCE_WRITES or reached_limit):
                 audio = np.concatenate(buf, axis=0)
                 self._buffers[uid] = []
+                self._buffer_sample_counts[uid] = 0
                 self._in_speech[uid] = False
                 self._silence_frames[uid] = 0
                 # audio is interleaved stereo (2 samples per time-step)
                 duration_s = float(audio.size) / float(DISCORD_VOICE_SAMPLE_RATE * 2)
                 if duration_s < DISCORD_VOICE_MIN_SECONDS:
                     return
-                seg = VoiceSegment(user_id=uid, audio_i16=audio, rms=rms, ts=time.time())
+                segment_rms = float(np.sqrt(np.mean(audio.astype(np.float32) ** 2)))
+                seg = VoiceSegment(user_id=uid, audio_i16=audio, rms=segment_rms, ts=time.time())
                 if self._single_turn_mode and not (self._sleeping and _FLAGS.sleep_log_enabled):
                     if self._processing_user == uid and (self._processing or self._queued_count > 0):
                         return
@@ -655,6 +644,7 @@ class DiscordVoiceRouter(voice_recv.AudioSink):
     def _reset_buffers(self) -> None:
         with self._lock:
             self._buffers = {}
+            self._buffer_sample_counts = {}
             self._silence_frames = {}
             self._in_speech = {}
 
@@ -749,6 +739,7 @@ class DiscordVoiceRouter(voice_recv.AudioSink):
                 embedding=emb,
                 audio_seconds=audio_seconds,
                 min_seconds=VOICE_ENROLL_MIN_SECONDS,
+                min_similarity=voice_threshold(self.voice_recognizer, "guard"),
             )
             asyncio.run_coroutine_threadsafe(
                 self.text_channel.send(step.reply or "Captured."),
@@ -768,6 +759,7 @@ class DiscordVoiceRouter(voice_recv.AudioSink):
                     user_id=str(canonical_id),
                     name=name,
                     embeddings=pending.get("embeddings") or [step.avg_embedding],
+                    replace_existing=True,
                 )
                 asyncio.run_coroutine_threadsafe(
                     self.text_channel.send(f"Voice enrollment complete for {name}."),
@@ -784,14 +776,16 @@ class DiscordVoiceRouter(voice_recv.AudioSink):
         if self.voice_recognizer and self.voice_store and self.voice_recognizer.is_ready():
             now_ts = time.time()
             cached = self._voice_id_cache.get(str(user_id))
+            cache_hit = False
             if cached is not None:
                 cached_uid, cached_score, cached_thr, cached_exp = cached
                 if cached_exp >= now_ts:
-                    state.user_id = IDENTITY.resolve(
+                    cached_canonical = IDENTITY.resolve(
                         transport="discord",
                         discord_user_id=str(user_id),
                         local_voice_id=cached_uid,
                     )
+                    change_voice_user(state, cached_canonical)
                     state.recognized_voice_id = cached_uid
                     state.recognized_voice_score = float(cached_score)
                     state.recognized_voice_threshold = float(cached_thr)
@@ -801,14 +795,17 @@ class DiscordVoiceRouter(voice_recv.AudioSink):
                             f"score={cached_score:.3f} ttl={cached_exp - now_ts:.1f}s "
                             f"discord_uid={user_id} (skipping embed)"
                         )
-                    cached = None  # consumed
+                    cache_hit = True
                 else:
                     self._voice_id_cache.pop(str(user_id), None)
 
-            embed_now = state.recognized_voice_id is None
-            emb = self.voice_recognizer.embed(samples_16k) if embed_now else None
+            if not cache_hit:
+                clear_voice_match(state)
+            accepted_match = False
+            emb = self.voice_recognizer.embed(samples_16k) if not cache_hit else None
             if emb is not None:
-                prof, score_max, score_avg = self.voice_store.match(emb)
+                match = self.voice_store.match(emb)
+                prof, score_max, score_avg = match if match else (None, None, None)
                 if prof and score_max is not None and score_avg is not None:
                     t_avg, t_max, t_guard = compute_acceptance_thresholds(
                         prof, recognizer=self.voice_recognizer
@@ -821,14 +818,15 @@ class DiscordVoiceRouter(voice_recv.AudioSink):
                         t_guard=t_guard,
                     )
                     if PRINT_ROUTER_DEBUG:
-                        label = prof.user_id if accept else f"~{prof.user_id}(rejected)"
+                        match_label = prof.user_id if accept else f"~{prof.user_id}(rejected)"
                         print(
-                            f"[VOICE_ID] prof={label} score_avg={score_avg:.3f} "
+                            f"[VOICE_ID] prof={match_label} score_avg={score_avg:.3f} "
                             f"score_max={score_max:.3f} t_avg={t_avg:.3f} "
                             f"t_max={t_max:.3f} t_guard={t_guard:.3f} "
                             f"accept={accept} discord_uid={user_id}"
                         )
                     if accept:
+                        accepted_match = True
                         apply_voice_match_to_state(
                             state,
                             prof=prof,
@@ -858,15 +856,17 @@ class DiscordVoiceRouter(voice_recv.AudioSink):
                                 time.time() + self._voice_id_cache_ttl_sec,
                             )
                     else:
-                        state.recognized_voice_id = None
-                        state.recognized_voice_score = None
-                        state.recognized_voice_threshold = None
+                        clear_voice_match(state)
                         # A rejection invalidates any prior cached identity
                         # for this discord_uid — they may have switched seats
                         # or been replaced by another speaker.
                         self._voice_id_cache.pop(str(user_id), None)
                 elif PRINT_ROUTER_DEBUG:
                     print("[VOICE_ID] no profile match")
+            if not cache_hit and not accepted_match:
+                change_voice_user(state, canonical_id)
+            if label:
+                state.user_label = label
 
         if self._stt_ready is not None and not self._stt_ready.is_set():
             if not self._stt_warned:
@@ -1025,7 +1025,7 @@ class DiscordVoiceRouter(voice_recv.AudioSink):
                 audio_queue=self._tts_queue,
                 config=StreamingTTSConfig(
                     enable_speech_effects=ENABLE_SPEECH_EFFECTS,
-                    enable_reactions=True,
+                    enable_reactions=ENABLE_SPEECH_EFFECTS,
                     tone_name=ctx.current_tone.name if ctx.current_tone else "NEUTRAL",
                     mood_energy=self._mood.energy,
                     mood_valence=self._mood.valence,
@@ -1046,7 +1046,10 @@ class DiscordVoiceRouter(voice_recv.AudioSink):
                 session_add_turn_to_history(
                     canonical_id, text, reply_bc, persist=state.memory_write_enabled,
                 )
-                result = TurnResult(reply=reply_bc)
+                result = TurnResult(
+                    reply=reply_bc,
+                    allow_persistence=MEMORY_ENABLED and state.memory_write_enabled,
+                )
                 if PRINT_ROUTER_DEBUG:
                     print(f"[DISCORD CONV] backchannel reply (low confidence, tone={ctx.current_tone.name})")
             else:
@@ -1071,6 +1074,8 @@ class DiscordVoiceRouter(voice_recv.AudioSink):
                     nlu_result=nlu,
                     on_sentence=_stream_cb,
                     chat_callers=_chat_callers,
+                    response_mode="voice",
+                    reminder_surface=f"discord:{user_id}",
                 )
         finally:
             # Always shut the synthesis worker down (even on turn errors —
@@ -1095,7 +1100,7 @@ class DiscordVoiceRouter(voice_recv.AudioSink):
         # Update mood based on interaction tone
         self._mood.update_from_interaction(ctx.current_tone)
         try:
-            if hasattr(self.mem_store, '_conn'):
+            if result.allow_persistence and hasattr(self.mem_store, '_conn'):
                 from runtime.mood import save_mood
                 save_mood(self.mem_store._conn, self._mood)
         except Exception:
@@ -1109,6 +1114,7 @@ class DiscordVoiceRouter(voice_recv.AudioSink):
                 user_text=text,
                 reply_text=reply or "",
                 tone_name=ctx.current_tone.name if ctx.current_tone else None,
+                allow_persistence=result.allow_persistence,
             )
         except Exception:
             pass
@@ -1141,7 +1147,9 @@ class DiscordVoiceRouter(voice_recv.AudioSink):
         if reply:
             print(f"[DISCORD] Reply: {reply}")
         # Training data collection (voice path, non-streaming) — background thread
-        if TRAINING_DATA_ENABLED and reply:
+        if not result.allow_persistence:
+            get_feedback_manager().forget_user(canonical_id)
+        if TRAINING_DATA_ENABLED and result.allow_persistence and reply:
             _t_uid, _t_text, _t_reply = canonical_id, text, reply
             _t_brain = getattr(result, "brain_source", "")
             _t_tone = ctx.current_tone.name if ctx.current_tone else ""
@@ -1172,38 +1180,30 @@ class DiscordVoiceRouter(voice_recv.AudioSink):
             if sentences:
                 self._rin_speaking = True
                 self._rin_speaking_since = time.time()
-                _reply_tone = ctx.current_tone
-                # Queue a reaction sound before the first sentence
+                # Share opening effects and ordered synthesis with streamed
+                # replies; per-sentence effects inserted words into continuations.
+                fallback_cb = StreamingSentenceCallback(
+                    synthesize_fn=self._synthesize_to_wav,
+                    audio_queue=self._tts_queue,
+                    config=StreamingTTSConfig(
+                        enable_speech_effects=ENABLE_SPEECH_EFFECTS,
+                        enable_reactions=ENABLE_SPEECH_EFFECTS,
+                        tone_name=ctx.current_tone.name if ctx.current_tone else "NEUTRAL",
+                        mood_energy=self._mood.energy,
+                        mood_valence=self._mood.valence,
+                    ),
+                    cancel_flag=lambda: self._tts_cancel,
+                )
                 try:
-                    from audio.reactions import get_reaction_sound
-                    _rxn = get_reaction_sound(_reply_tone)
-                    if _rxn:
-                        self._tts_queue.put(_rxn)
-                except Exception:
-                    pass
-                for sentence in sentences:
-                    if self._tts_cancel:
-                        break
-                    from runtime.speech_effects import strip_emojis
-                    sentence = strip_emojis(sentence)
-                    if ENABLE_SPEECH_EFFECTS:
-                        try:
-                            from runtime.speech_effects import apply_speech_effects
-                            sentence = apply_speech_effects(
-                                sentence,
-                                mood_energy=self._mood.energy,
-                                mood_valence=self._mood.valence,
-                                tone_name=_reply_tone.name if _reply_tone else "NEUTRAL",
-                            )
-                        except Exception:
-                            pass
-                    wav_path = self._synthesize_to_wav(sentence, tone=_reply_tone)
-                    if wav_path:
-                        self._tts_queue.put(wav_path)
+                    for sentence in sentences:
+                        fallback_cb(sentence)
+                finally:
+                    fallback_cb.finish()
 
         _ollama_coord.user_turn_end()
 
         urls: list[str] = []
+        video_links: list[str] = []
         results_lines: list[str] = []
         for action in result.actions_executed or []:
             if action.get("type") != "TOOL_CALL":
@@ -1217,6 +1217,10 @@ class DiscordVoiceRouter(voice_recv.AudioSink):
                 url = str(args.get("url") or "").strip()
                 if url:
                     urls.append(url)
+            elif name == "play_video":
+                url = str((action.get("data") or {}).get("url") or "").strip()
+                if url:
+                    video_links.append(url)
             elif name == "play_music":
                 # Result data is forwarded by handle_brain_tool_calls for
                 # playback tools — queue the resolved audio file.
@@ -1230,11 +1234,14 @@ class DiscordVoiceRouter(voice_recv.AudioSink):
                     if url:
                         results_lines.append(f"- {title}: {url}" if title else f"- {url}")
 
-        if urls or results_lines:
+        if urls or video_links or results_lines:
             parts: list[str] = []
             if urls:
                 parts.append("Opened:")
                 parts.extend(f"- {u}" for u in urls)
+            if video_links:
+                parts.append("Video links:")
+                parts.extend(f"- {u}" for u in video_links)
             if results_lines:
                 parts.append("Search results:")
                 parts.extend(results_lines)
@@ -1493,6 +1500,7 @@ def _start_discord_stt_async() -> None:
                 device=LOCAL_WHISPER_DEVICE,
                 compute_type=LOCAL_WHISPER_COMPUTE_TYPE,
                 beam_size=DISCORD_WHISPER_BEAM_SIZE,
+                hotwords=DISCORD_WHISPER_HOTWORDS,
                 vad_filter=LOCAL_WHISPER_VAD_FILTER,
                 condition_on_previous_text=DISCORD_WHISPER_CONDITION_ON_PREV,
                 temperature=LOCAL_WHISPER_TEMPERATURE,
@@ -1530,13 +1538,20 @@ _text_turn_lock = asyncio.Lock()
 
 @bot.event
 async def on_ready():
-    global _startup_done
+    global _startup_done, _reminder_task_discord
     print(f"[DISCORD] Logged in as {bot.user}")
     if _startup_done:
         # discord.py fires on_ready again after a failed RESUME; repeating the
         # startup below would add a second screen thread and idle monitor.
         return
     _startup_done = True
+    from runtime.agenda import get_reminder_store
+    from discord_app.reminders import reminder_delivery_loop
+    _reminder_stop_discord.clear()
+    _reminder_task_discord = asyncio.create_task(
+        reminder_delivery_loop(bot, get_reminder_store(), _reminder_stop_discord),
+        name="discord-reminders",
+    )
     # Clean up stale TTS wav files from previous sessions (audit REF-3 —
     # shared helper used by both CLI and Discord).
     from runtime.audio_cleanup import cleanup_flat_tts_dir as _cleanup_flat
@@ -1631,6 +1646,7 @@ _maybe_warm_ollama = _make_ollama_warmup(
     coordinator=_ollama_coord,
     warm_lock=_ollama_warm_lock,
     call_local=call_local,
+    stop_event=_screen_stop_discord,
 )
 
 
@@ -1917,6 +1933,12 @@ register_mode_commands(bot)
 # Info commands (whoami, help) live in discord_app.commands_info.
 register_info_commands(bot, send_long_message=_send_discord_message)
 
+# Phone-to-PC workflows have their own DM-only, immutable-account boundary.
+from discord_app.commands_work import register_work_commands
+register_work_commands(bot)
+from discord_app.commands_jobs import register_job_commands
+register_job_commands(bot)
+
 # Mini-games (!trivia, !wyr, !20q) live in discord_app.games — LLM-driven
 # party games on the local model.
 from discord_app.games import register_game_commands
@@ -1972,33 +1994,7 @@ async def on_message(message: discord.Message):
         return
     await bot.process_commands(message)
 
-    text = (message.content or "").strip()
-    if not text:
-        return
-    if bot.user is None:
-        return
-    mentioned = bot.user in message.mentions
-    if not mentioned:
-        display = getattr(bot.user, "display_name", None) or bot.user.name
-        if display:
-            if re.match(rf"^@{re.escape(display)}\b", text, re.IGNORECASE):
-                mentioned = True
-                text = re.sub(rf"^@{re.escape(display)}\b", "", text, flags=re.IGNORECASE).strip()
-    if not mentioned:
-        # Treat role-mentions that match bot display name as a mention.
-        display = getattr(bot.user, "display_name", None) or bot.user.name
-        if display and message.role_mentions:
-            for role in message.role_mentions:
-                if role and str(role.name).strip().lower() == str(display).strip().lower():
-                    mentioned = True
-                    text = re.sub(r"<@&\d+>", "", text).strip()
-                    break
-    if not mentioned:
-        if DISCORD_DEBUG:
-            print(f"[DISCORD] ignore message: no mention user={message.author.id} text='{text}'")
-        return
-    mention_pattern = rf"<@!?{bot.user.id}>"
-    text = re.sub(mention_pattern, "", text).strip()
+    text = addressed_text(message, bot.user, DISCORD_COMMAND_PREFIX)
     if not text:
         return
     canonical_id = IDENTITY.resolve(transport="discord", discord_user_id=str(message.author.id))
@@ -2012,26 +2008,34 @@ async def on_message(message: discord.Message):
         # process_text_turn blocks on LLM calls; running it on the event loop
         # freezes heartbeats, voice playback and every other command.
         async with _text_turn_lock:
-            result = await asyncio.to_thread(
-                lambda: process_text_turn(
-                    text=text,
-                    state=state,
-                    mem_store=mem_store,
-                    tool_executor=tool_executor,
-                    voice_store=voice_store,
-                    voice_recognizer=voice_recognizer,
-                    brain_knobs=brain_knobs,
-                    call_local=call_local,
-                    call_openai=call_openai,
-                    stt=None,
-                    tts=None,
-                    allow_tools_for_user=lambda _uid: _allow_tools_for_discord_text(state, str(message.author.id)),
-                    set_stt_callback=None,
-                    allow_voice_enroll=False,
-                    nlu_parse_fn=nlu_parse,
-                    chat_callers=_chat_callers,
-                )
-            )
+            def process_message_turn():
+                from tools.transport_context import private_discord_turn
+                # A server turn explicitly clears any private grant. The scope
+                # lives only in this worker thread, never shared RuntimeState.
+                private_account = message.author.id if message.guild is None else None
+                with private_discord_turn(private_account):
+                    return process_text_turn(
+                        text=text,
+                        state=state,
+                        mem_store=mem_store,
+                        tool_executor=tool_executor,
+                        voice_store=voice_store,
+                        voice_recognizer=voice_recognizer,
+                        brain_knobs=brain_knobs,
+                        call_local=call_local,
+                        call_openai=call_openai,
+                        stt=None,
+                        tts=None,
+                        allow_tools_for_user=lambda _uid: _allow_tools_for_discord_text(state, str(message.author.id)),
+                        set_stt_callback=None,
+                        allow_voice_enroll=False,
+                        nlu_parse_fn=nlu_parse,
+                        chat_callers=_chat_callers,
+                        response_mode="text",
+                        reminder_surface=f"discord:{message.author.id}",
+                    )
+
+            result = await asyncio.to_thread(process_message_turn)
     finally:
         _touch_ollama_activity()
         _ollama_coord.user_turn_end()
@@ -2040,11 +2044,13 @@ async def on_message(message: discord.Message):
     if reply_text:
         parts = _split_discord_message(reply_text)
         for _part in parts:
-            _msg = await message.channel.send(_part)
+            _msg = await message.channel.send(_part, allowed_mentions=discord.AllowedMentions.none())
             _sent_msgs.append(_msg)
 
     # Training data collection (text path) — background thread
-    if TRAINING_DATA_ENABLED and reply_text:
+    if not result.allow_persistence:
+        get_feedback_manager().forget_user(canonical_id)
+    if TRAINING_DATA_ENABLED and result.allow_persistence and reply_text:
         _tt_uid, _tt_text, _tt_reply = canonical_id, text, reply_text
         _tt_brain = getattr(result, "brain_source", "")
         _tt_msg_ids = [m.id for m in _sent_msgs]
@@ -2103,6 +2109,7 @@ def _shutdown_background_workers() -> None:
     Models are unloaded last, once nothing is left that could reload them.
     Safe to run twice (explicitly after ``bot.run`` and again from atexit).
     """
+    _reminder_stop_discord.set()
     try:
         _screen_stop_discord.set()
         if _screen_thread_discord is not None:

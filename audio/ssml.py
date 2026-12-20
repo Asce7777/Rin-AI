@@ -13,7 +13,8 @@ from __future__ import annotations
 
 import random
 import re
-from typing import Dict, Optional, Tuple
+import math
+from typing import Dict
 
 from runtime.conversation_manager import EmotionalTone
 
@@ -25,15 +26,16 @@ from runtime.conversation_manager import EmotionalTone
 TONE_SSML_MAP: Dict[EmotionalTone, Dict[str, str]] = {
     EmotionalTone.NEUTRAL:    {"rate": "1.0",  "pitch": "+0%",  "volume": "medium"},
     EmotionalTone.EXCITED:    {"rate": "1.15", "pitch": "+8%",  "volume": "loud"},
-    EmotionalTone.FRUSTRATED: {"rate": "0.95", "pitch": "-3%",  "volume": "medium"},
+    EmotionalTone.FRUSTRATED: {"rate": "0.98", "pitch": "+0%",  "volume": "medium"},
     EmotionalTone.PLAYFUL:    {"rate": "1.10", "pitch": "+5%",  "volume": "medium"},
-    EmotionalTone.SERIOUS:    {"rate": "0.90", "pitch": "-5%",  "volume": "soft"},
-    EmotionalTone.SAD:        {"rate": "0.85", "pitch": "-8%",  "volume": "x-soft"},
+    EmotionalTone.SERIOUS:    {"rate": "1.0",  "pitch": "-1%",  "volume": "medium"},
+    EmotionalTone.SAD:        {"rate": "0.96", "pitch": "-2%",  "volume": "medium"},
     EmotionalTone.CURIOUS:    {"rate": "1.05", "pitch": "+3%",  "volume": "medium"},
 }
 
 # Volume ordering for scaling
 _VOLUME_LEVELS = ["x-soft", "soft", "medium", "loud", "x-loud"]
+_SUPPORTIVE_TONES = {EmotionalTone.SAD, EmotionalTone.SERIOUS, EmotionalTone.FRUSTRATED}
 
 
 # ---------------------------------------------------------------------------
@@ -66,6 +68,13 @@ def _compute_modulated_params(
     Positive valence -> slightly brighter pitch.
     Negative valence -> slightly lower pitch.
     """
+    # A user's sadness/frustration calls for a steady, audible response. Rin's
+    # accumulated excitement must not turn support into a shout or a whisper.
+    if tone in _SUPPORTIVE_TONES:
+        mood_energy, mood_valence = 0.5, 0.0
+    else:
+        mood_energy = min(1.0, max(0.0, mood_energy)) if math.isfinite(mood_energy) else 0.5
+        mood_valence = min(1.0, max(-1.0, mood_valence)) if math.isfinite(mood_valence) else 0.0
     base = TONE_SSML_MAP.get(tone, TONE_SSML_MAP[EmotionalTone.NEUTRAL])
     base_rate = float(base["rate"])
     base_pitch_str = base["pitch"]
@@ -140,9 +149,6 @@ _EMPHASIS_WORDS = {
 }
 
 
-# NOTE: ``_add_emphasis`` (raw-text variant) was removed — see audit §4. The
-# real path always pre-escapes text and calls ``_add_emphasis_to_escaped``.
-
 
 def _add_emphasis_to_escaped(escaped_text: str) -> str:
     """Add emphasis to already-escaped SSML text.
@@ -156,16 +162,12 @@ def _add_emphasis_to_escaped(escaped_text: str) -> str:
 
     def _wrap_emphasis(match: re.Match) -> str:
         word = match.group(0)
-        bare = re.sub(r"[.,!?;:]$", "", word)
-        if bare.lower() in _EMPHASIS_WORDS:
+        if word.lower() in _EMPHASIS_WORDS:
             return f'<emphasis level="moderate">{word}</emphasis>'
         return word
 
     return re.sub(r"\b\w+\b", _wrap_emphasis, escaped_text)
 
-
-# NOTE: ``_detect_names_for_emphasis`` was removed — see audit §4. It had no
-# callers and produced double-escaped output anyway.
 
 
 # ---------------------------------------------------------------------------
@@ -181,7 +183,7 @@ def wrap_ssml(text: str, tone: EmotionalTone, voice_name: str) -> str:
     escaped = _escape_ssml(text)
     return (
         '<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="en-US">'
-        f'<voice name="{voice_name}">'
+        f'<voice name="{_escape_ssml(voice_name)}">'
         f'<prosody rate="{params["rate"]}" pitch="{params["pitch"]}" volume="{params["volume"]}">'
         f'{escaped}'
         '</prosody>'
@@ -217,14 +219,14 @@ def wrap_ssml_enhanced(
         add_jitter: Whether to add per-sentence random variation.
         add_emphasis_markers: Whether to wrap key words in <emphasis>.
 
-    NOTE: A previously-documented ``sentence_index`` parameter was removed —
-    see audit §4. It was never read.
+    Supportive tones remain steady and audible: random jitter, automatic
+    emphasis, and internal mood do not override the user's immediate needs.
     """
     params = _compute_modulated_params(tone, mood_energy=mood_energy, mood_valence=mood_valence)
-    if add_jitter:
+    if add_jitter and tone not in _SUPPORTIVE_TONES:
         params = _apply_jitter(params)
 
-    if add_emphasis_markers:
+    if add_emphasis_markers and tone not in _SUPPORTIVE_TONES:
         escaped = _escape_ssml(text)
         body = _add_emphasis_to_escaped(escaped)
     else:
@@ -232,7 +234,7 @@ def wrap_ssml_enhanced(
 
     return (
         '<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="en-US">'
-        f'<voice name="{voice_name}">'
+        f'<voice name="{_escape_ssml(voice_name)}">'
         f'<prosody rate="{params["rate"]}" pitch="{params["pitch"]}" volume="{params["volume"]}">'
         f'{body}'
         '</prosody>'

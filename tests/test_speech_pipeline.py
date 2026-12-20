@@ -26,6 +26,21 @@ def test_streaming_keeps_numbers_urls_and_abbreviations_whole(text):
     assert _stream(text) == [text]
 
 
+@pytest.mark.parametrize("text,expected", [
+    ('She said, “Try it.” Then it worked!', ['She said, “Try it.”', 'Then it worked!']),
+    ("Ask J. K. Smith in the U.S. office. Next question?", ["Ask J. K. Smith in the U.S. office.", "Next question?"]),
+    ("Ask dr. Smith. Next question?", ["Ask dr. Smith.", "Next question?"]),
+    ("100. Read this first. Then continue.", ["100. Read this first.", "Then continue."]),
+    ("First step\nSecond step", ["First step", "Second step"]),
+    ("Thinking… Okay!", ["Thinking…", "Okay!"]),
+    ("Price: 3.50. Python 3.12. End", ["Price: 3.50.", "Python 3.12.", "End"]),
+])
+def test_live_and_fallback_speech_share_boundaries_without_changing_words(text, expected):
+    from runtime.streaming_tts import split_into_sentences
+    assert _stream(text) == expected
+    assert split_into_sentences(text) == expected
+
+
 def test_streaming_splits_real_sentences_and_newlines():
     assert _stream("Hey there! How are you?\nACTION:TOOL name=x args={}") == [
         "Hey there!",
@@ -117,3 +132,22 @@ def test_clean_for_speech(raw, expected):
 def test_reaction_clips_are_recognized(tmp_path):
     assert is_reaction_clip(str(REACTION_DIR / "curious_huh.wav"))
     assert not is_reaction_clip(str(tmp_path / "tts_123.wav"))
+
+
+@pytest.mark.parametrize("mode,expected_count", [("sentence", 3), ("grouped", 2), ("full", 1)])
+def test_tts_chunk_modes_preserve_all_text(monkeypatch, mode, expected_count):
+    import config
+    from brains.stream_split import streaming_sentences
+    monkeypatch.setattr(config, "TTS_CHUNK_MODE", mode)
+    monkeypatch.setattr(config, "TTS_FIRST_SENTENCE_MIN_CHARS", 20)
+    monkeypatch.setattr(config, "TTS_SENTENCE_MIN_CHARS", 60)
+    text = "This is the first complete sentence. Here is another sentence. This is the final sentence."
+    chunks = []
+    splitter = streaming_sentences(chunks.append, first_min_chars=0 if mode == "full" else None)
+    for token in text.split(" "):
+        splitter.feed(token + " ")
+    if mode == "full":
+        assert chunks == []
+    splitter.flush()
+    assert len(chunks) == expected_count
+    assert " ".join(chunks) == text

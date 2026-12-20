@@ -11,7 +11,8 @@ from brains.expert import EXPERT_SYSTEM_PROMPT, ExpertCaller
 from brains.prompts import rin_system_prompt
 from brains.router import decide_route
 from brains.local_brain import OllamaConfig, ensure_server_running, ensure_model_pulled, chat as ollama_chat, chat_stream as ollama_chat_stream, chat_messages as ollama_chat_messages, vision_chat as ollama_vision_chat
-from brains.openai_brain import OpenAIChatConfig, is_ready as openai_ready, ask as openai_ask, chat as openai_chat, chat_stream as openai_chat_stream, chat_messages as openai_chat_messages
+from brains.ollama_http import OllamaRequestCancelled
+from brains.openai_brain import OpenAIChatConfig, is_ready as openai_ready, is_configured as openai_configured, unavailable_reason as openai_unavailable_reason, ask as openai_ask, chat as openai_chat, chat_stream as openai_chat_stream, chat_messages as openai_chat_messages
 
 
 @dataclass(frozen=True)
@@ -87,7 +88,7 @@ def build_expert_caller(*, knobs: BrainKnobs) -> Optional[ExpertCaller]:
         return result.content
 
     cloud_ask = None
-    if EXPERT_MODEL and openai_ready():
+    if EXPERT_MODEL and openai_configured():
         def cloud_ask(prompt: str) -> str:
             return openai_ask(
                 EXPERT_MODEL, EXPERT_SYSTEM_PROMPT, prompt,
@@ -124,7 +125,7 @@ def build_chat_callers(*, knobs: BrainKnobs) -> ChatCallers:
     def openai(messages, *, tools=None, on_sentence=None, first_sentence_min_chars=0, meta=None) -> ChatResult:
         t0 = time.perf_counter()
         if not openai_ready():
-            raise RuntimeError("OpenAI not ready (missing OPENAI_API_KEY and/or openai package).")
+            raise RuntimeError(openai_unavailable_reason() or "OpenAI is unavailable.")
         out = openai_chat_messages(
             openai_cfg, messages, tools=tools,
             on_sentence=on_sentence, first_sentence_min_chars=first_sentence_min_chars,
@@ -146,9 +147,19 @@ def build_brain_callers(*, knobs: BrainKnobs):
 
     def call_local(user_text: str, system_prompt: str, meta: Dict[str, Any]) -> str:
         t0 = time.perf_counter()
+        cancel_event = meta.get("cancel_event")
+
+        def check_cancelled() -> None:
+            if cancel_event is not None and cancel_event.is_set():
+                raise OllamaRequestCancelled("Ollama request cancelled.")
+
+        check_cancelled()
         ensure_server_running(ollama_cfg)
+        check_cancelled()
         ensure_model_pulled(ollama_cfg)
-        out = ollama_chat(ollama_cfg, user_text, system_prompt)
+        check_cancelled()
+        request_kwargs = {"cancel_event": cancel_event} if cancel_event is not None else {}
+        out = ollama_chat(ollama_cfg, user_text, system_prompt, **request_kwargs)
         meta["local_s"] = time.perf_counter() - t0
         return out
 
@@ -177,7 +188,7 @@ def build_brain_callers(*, knobs: BrainKnobs):
     def call_openai(user_text: str, system_prompt: str, meta: Dict[str, Any]) -> str:
         t0 = time.perf_counter()
         if not openai_ready():
-            raise RuntimeError("OpenAI not ready (missing OPENAI_API_KEY and/or openai package).")
+            raise RuntimeError(openai_unavailable_reason() or "OpenAI is unavailable.")
         out = openai_chat(openai_cfg, user_text, system_prompt)
         meta["openai_s"] = time.perf_counter() - t0
         return out
@@ -193,7 +204,7 @@ def build_brain_callers(*, knobs: BrainKnobs):
         """Stream from OpenAI, calling *on_sentence* for each completed sentence."""
         t0 = time.perf_counter()
         if not openai_ready():
-            raise RuntimeError("OpenAI not ready (missing OPENAI_API_KEY and/or openai package).")
+            raise RuntimeError(openai_unavailable_reason() or "OpenAI is unavailable.")
         out = openai_chat_stream(
             openai_cfg,
             user_text,
@@ -264,6 +275,7 @@ def run_brain(
         runtime_context=runtime_context,
         few_shot_examples=_few_shot,
         prompt_variant=_variant,
+        response_mode=state.response_mode,
     )
 
     decision = decide_route(

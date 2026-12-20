@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Any, Dict, List, Optional, Tuple, TYPE_CHECKING
+from typing import Any, Dict, Iterator, List, Optional, Tuple, TYPE_CHECKING
 
 if TYPE_CHECKING:
     from contracts import RuntimeState
@@ -101,10 +101,38 @@ def normalize_delete_query(query: str) -> str:
     return s
 
 
+def reply_lines(text: str) -> Iterator[Tuple[str, bool]]:
+    """Yield (line, inside_code), including fenced and indented code.
+
+    Protocol examples and role labels in code must remain inert and copyable.
+    """
+    fence = ""
+    for line in (text or "").splitlines():
+        marker = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", line)
+        if fence:
+            yield line, True
+            if marker and marker[1][0] == fence[0] and len(marker[1]) >= len(fence) and not marker[2].strip():
+                fence = ""
+        elif marker:
+            fence = marker[1]
+            yield line, True
+        elif line.startswith(("    ", "\t")):
+            yield line, True
+        else:
+            yield line, False
+
+
+def prose_only(text: str) -> str:
+    return "\n".join(line for line, in_code in reply_lines(text) if not in_code)
+
+
 def sanitize_model_reply(text: str) -> Tuple[str, List[str]]:
     removed: List[str] = []
     cleaned_lines: List[str] = []
-    for line in (text or "").splitlines():
+    for line, in_code in reply_lines(text):
+        if in_code:
+            cleaned_lines.append(line)
+            continue
         s = line.strip()
         if re.match(r"^ACTION:", s, re.IGNORECASE):
             removed.append(line)
@@ -137,13 +165,45 @@ def safe_json_loads(s: str) -> Optional[Dict[str, Any]]:
     return None
 
 
+_QUESTION_START_RE = re.compile(
+    r"^(are|is|was|were|do|does|did|can|could|would|should|will|what|which|why|how|who|where|when)\b")
+_HEDGE_RE = re.compile(r"\b(but|wait|first|before|hold on|unless|what|which|why|how)\b")
+# Every word a plain confirmation is made of ("yes please delete it", "that is correct").
+_GO_AHEAD_WORDS = frozenset(
+    "yes yep yeah yup sure ok okay confirm confirmed correct absolutely definitely alright fine right exactly "
+    "please thanks thank you go ahead do it that that's this is it's i'm am and then now already just so "
+    "delete open send run read write save remove create make the a new file profile one them all of for me "
+    "i i'd would like want to".split())
+# The whole reply is a go-ahead, even though "do it" and "why not" start like questions.
+_GO_AHEAD_RE = re.compile(
+    r"^(?:(?:yes|yeah|yep|yup|ok|okay|sure|alright|fine)[,.!]?\s+)?(?:please\s+)?"
+    r"(?:do it|do that|do so|go for it|go ahead|go on|please do|delete it|send it|run it|why not|make it so)"
+    r"(?:\s+(?:please|then|now|already))?[.!]*$")
+
+
 def is_affirmation(text: str) -> bool:
+    """True only for a short, plain go-ahead.
+
+    This answers "did the user just confirm the staged action?" (deleting a file,
+    forgetting a memory). A question or a hedge that happens to contain "sure",
+    "ok" or "correct" - "are you sure that's the right file?", "ok but what is in
+    it first" - is not a confirmation.
+    """
     s = normalize_text(text or "").lower()
-    if is_negation(s):
+    if not s or is_negation(s):
         return False
     if re.search(r"\b(do\s+not|don't|no|not)\s+confirm\b", s):
         return False
-    if re.search(r"\b(yes|yep|yeah|sure|ok|okay|confirm|correct)\b", s):
+    if _GO_AHEAD_RE.match(s):
+        return True
+    if "?" in s or _QUESTION_START_RE.match(s) or _HEDGE_RE.search(s) or len(s.split()) > 8:
+        return False
+    # The reply has to be nothing but the go-ahead. "Okay, play some music" opens with a
+    # yes-word and is a new request, which must not run whatever was staged before it.
+    words = re.findall(r"[a-z']+", s)
+    if any(word not in _GO_AHEAD_WORDS for word in words):
+        return False
+    if re.search(r"\b(yes|yep|yeah|yup|sure|ok|okay|confirm|confirmed|correct|absolutely)\b", s):
         return True
     return any(p in s for p in ["do it", "delete it", "go ahead"])
 
@@ -153,6 +213,12 @@ def is_negation(text: str) -> bool:
     if re.search(r"\b(no|nope|nah|cancel|never mind|nevermind|stop|no thanks|no thank you|not really|not now)\b", s):
         return True
     return any(p in s for p in ["don't", "do not", "no thanks"])
+
+
+_ABOUT_RIN_RE = re.compile(
+    r"\b(?:are|were)\s+you\s+(?:\w+\s+)?(?:using|running|on|in)\b|\byou(?:'re|\s+are)?\s+(?:currently\s+)?(?:using|running)\b"
+    r"|\b(?:what|which)\b[^?]{0,40}\b(?:are\s+you|you're|do\s+you)\s+(?:\w+\s+)?(?:using|running|use|run|on|in)\b"
+    r"|\bis\s+(?:your|the)\s+[\w\s-]{0,30}\b(?:enabled|active|on|off)\b|\bis\s+[\w\s-]{0,24}\b(?:enabled|active)\b")
 
 
 def handle_runtime_query(text: str, state: "RuntimeState") -> Optional[str]:
@@ -169,6 +235,10 @@ def handle_runtime_query(text: str, state: "RuntimeState") -> Optional[str]:
         "right now", "currently using", "at the moment",
     )
     if not any(ind in s for ind in _CURRENT_INDICATORS):
+        return None
+    # It has to be a question about Rin herself. "My brain is fried right now" and "what's the
+    # best model for coding right now?" mention the same words and belong to the conversation.
+    if not _ABOUT_RIN_RE.search(s):
         return None
 
     _STT_KW = ("stt", "speech to text", "speech-to-text", "transcription", "whisper", "realtime")

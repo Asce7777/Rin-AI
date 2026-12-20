@@ -3,11 +3,13 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Literal, Optional
 import uuid
+import threading
 
 Route = Literal["LOCAL", "OPENAI", "MIXED"]
 DraftSource = Literal["local", "openai", "mixed"]
 STTMode = Literal["local", "cloud"]
 ChatMode = Literal["auto", "local", "cloud"]
+ResponseMode = Literal["voice", "text"]
 ActionType = Literal[
     "SET_STT",
     "SET_CHAT",
@@ -101,12 +103,14 @@ class RuntimeState:
     last_voice_match_user_id: Optional[str] = None
     last_web_search_results: Optional[List[Dict[str, Any]]] = None
     last_web_search_query: Optional[str] = None
+    last_web_search_at: float = 0.0     # when those results arrived; follow-ups only count for a while
     user_label: Optional[str] = None
     group_mode_hint: Optional[str] = None  # set by voice router when group mode is active
     mood_hint: Optional[str] = None        # set by voice router from Rin's dynamic mood
     activity_context: Optional[str] = None # set by voice router from Discord Rich Presence
     relationship_hint: Optional[str] = None # set by voice router from per-user relationship data
     screen_context: Optional[str] = None    # set by screen awareness background thread
+    room_context: Optional[str] = None      # set from the room camera (runtime/room_camera.py) before a local turn
     # Cached emotional tone for this turn — set by main.py / discord_bot.py
     # before calling process_text_turn so _core.py doesn't re-detect.
     # See audit LAT-2.
@@ -114,6 +118,11 @@ class RuntimeState:
     # True when the user barged in over Rin's previous reply — the next
     # turn's prompt asks her to briefly acknowledge the cut-off.
     was_interrupted: bool = False
+    response_mode: ResponseMode = "voice"
+    # Delivery destination is runtime-owned, never supplied by a model tool call.
+    reminder_surface: str = "local"
+    turn_private: bool = False
+    _turn_lock: Any = field(default_factory=threading.RLock, repr=False, compare=False)
 
 @dataclass
 class ActionRequest:
@@ -130,4 +139,3 @@ class NLUResult:
     residual_text: str = ""                  # what should be sent to the LLM
     is_question: bool = False                # optional: helps local runtime answers
     confidence: float = 0.0
-    

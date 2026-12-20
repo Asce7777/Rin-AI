@@ -11,6 +11,7 @@ the frames are stashed on ``ux["barge_utterance"]`` for the next listen.
 from __future__ import annotations
 
 import threading
+import time
 from typing import Callable, List, Optional
 
 import numpy as np
@@ -44,6 +45,8 @@ class BargeTracker:
         hangover_frames: int = 14,
         room_ratio: float = 2.2,
         playback_min: float = 0.02,
+        coupling: Optional[float] = None,
+        room: float = 0.0,
     ) -> None:
         self.ratio = ratio
         self.min_mic = min_mic
@@ -52,13 +55,48 @@ class BargeTracker:
         self.hangover_frames = max(0, hangover_frames)
         self.room_ratio = room_ratio
         self.playback_min = playback_min
-        self.coupling = 0.0
-        self.calibrated = False
-        self.room = 0.0
+        self.calibrated = coupling is not None and np.isfinite(coupling) and coupling >= 0
+        self.coupling = float(coupling) if self.calibrated else 0.0
+        self.room = float(room) if np.isfinite(room) and 0 < room <= min_mic else 0.0
         self.run = 0
         self._coup: List[float] = []
         self._hang_left = 0
         self._last_thresh = min_mic
+        self._initial_room = self.room
+        self._room_shift_frames = 0
+
+    def observe_room(self, mic_rms: float, vad_speech: bool, *, before_playback: bool = False) -> None:
+        """Learn silence before playback, without teaching quiet speech as noise."""
+        if vad_speech or not np.isfinite(mic_rms) or not 0 <= mic_rms <= self.min_mic:
+            self._room_shift_frames = 0
+            return
+        if before_playback and self.calibrated and self._initial_room > 0:
+            # A sustained increase in *non-speech* room noise can signal a gain
+            # or routing change even when Windows keeps the same device ID.
+            shifted = mic_rms >= max(self._initial_room * 3, self.min_mic * 0.5)
+            self._room_shift_frames = self._room_shift_frames + 1 if shifted else 0
+            if self._room_shift_frames >= 4:
+                self.calibrated = False
+                self.coupling = 0.0
+                self._coup.clear()
+                self.run = 0
+                self.room = mic_rms
+        # A digital-silence input is still a valid quiet-room observation.
+        mic_rms = max(1.0, mic_rms)
+        if self.room <= 0:
+            self.room = mic_rms
+        elif mic_rms < self.room:
+            self.room = self.room * 0.5 + mic_rms * 0.5
+        else:
+            self.room = self.room * 0.95 + mic_rms * 0.05
+
+    def _mic_floor(self, vad_speech: bool) -> float:
+        # Quiet speech can sit below the fixed floor, especially with a headset.
+        # Require both VAD and a measured quiet room; do not lower the threshold
+        # for non-speech noise or the separate speaker-bleed comparison.
+        if vad_speech and self.room > 0:
+            return max(self.min_mic * 0.5, self.room * self.room_ratio)
+        return self.min_mic
 
     def push(self, mic_rms: float, vad_speech: bool, playback_rms: float) -> bool:
         playing = playback_rms >= self.playback_min
@@ -78,7 +116,7 @@ class BargeTracker:
             if expected > 0 and mic_rms < expected * 1.25:
                 self.coupling = self.coupling * 0.96 + (mic_rms / playback_rms) * 0.04
                 expected = playback_rms * self.coupling
-            thresh = max(self.min_mic, expected * self.ratio, self.room * self.room_ratio)
+            thresh = max(self._mic_floor(vad_speech), expected * self.ratio, self.room * self.room_ratio)
             self._last_thresh = thresh
             return self._accumulate(mic_rms, vad_speech, thresh)
 
@@ -93,28 +131,42 @@ class BargeTracker:
         # quiet. A loud speaker tail must not become the floor, and it must
         # not count as the user either — if we've never heard the room, stay
         # disarmed until a quiet frame shows up.
-        if mic_rms <= self.min_mic:
-            if self.room <= 0:
-                self.room = mic_rms
-            elif mic_rms < self.room:
-                self.room = self.room * 0.5 + mic_rms * 0.5
-            else:
-                self.room = self.room * 0.95 + mic_rms * 0.05
+        self.observe_room(mic_rms, vad_speech)
         if self.room <= 0:
             self.run = max(0, self.run - 1)
             self._last_thresh = self.min_mic
             return False
-        thresh = max(self.min_mic, self.room * self.room_ratio)
+        thresh = max(self._mic_floor(vad_speech), self.room * self.room_ratio)
         self._last_thresh = thresh
         return self._accumulate(mic_rms, vad_speech, thresh)
 
     def _accumulate(self, mic_rms: float, vad_speech: bool, thresh: float) -> bool:
-        speechish = vad_speech or mic_rms >= thresh * 1.4
-        if speechish and mic_rms >= thresh:
+        # Loud fan/rotor noise is not evidence of speech. Energy alone used
+        # to cancel the reply even when VAD explicitly rejected the sound.
+        if vad_speech and mic_rms >= thresh:
             self.run += 1
         else:
             self.run = max(0, self.run - 1)
         return self.run >= self.hold_frames
+
+
+def _audio_device_key() -> Optional[tuple]:
+    """Resolve actual routed devices without opening a capture/playback stream."""
+    from audio.devices import configured_input_device, configured_output_device
+    try:
+        # default.device may contain -1, which means the current OS default.
+        # query_devices resolves that to the actual index for each direction.
+        device = configured_input_device()
+        input_info = sd.query_devices(kind="input") if device is None else sd.query_devices(device, kind="input")
+        output_device = configured_output_device()
+        output_info = sd.query_devices(kind="output") if output_device is None else sd.query_devices(output_device, kind="output")
+        return tuple(
+            (info["index"], info["hostapi"], info["name"])
+            for info in (input_info, output_info)
+        )
+    except Exception:
+        # Unknown routing is a reason to calibrate, never to trust old bleed.
+        return None
 
 
 def monitor_barge_in(
@@ -134,6 +186,10 @@ def monitor_barge_in(
         return False
 
     from audio.playback import playback_meter
+    from audio.devices import configured_input_device
+    from audio.microphone import create_microphone_processor
+    from runtime.lifecycle import stop_event as runtime_stop_event
+    mic_processor = create_microphone_processor(ux)
     from config import (
         BARGE_CALIBRATE_SEC,
         BARGE_HANGOVER_SEC,
@@ -146,12 +202,30 @@ def monitor_barge_in(
     )
 
     frame_s = FRAME_MS / 1000.0
+    device_key = _audio_device_key()
+    # Consecutive replies use the same speakers and microphone. Reuse their
+    # recent coupling rather than making every reply deaf during calibration.
+    # Only calibration survives: each reply starts with a fresh hold counter.
+    # Analog jack switching or OS rerouting behind one endpoint can retain the
+    # same identity; those cannot be inferred reliably from speech loudness.
+    calibration = ux.get("_barge_calibration", {}) if ux is not None else {}
+    if (
+        device_key is None
+        or not isinstance(calibration, dict)
+        or calibration.get("devices") != device_key
+        or not 0 <= time.monotonic() - calibration.get("at", 0) <= 120
+    ):
+        calibration = {}
+        if ux is not None:
+            ux.pop("_barge_calibration", None)
     tracker = BargeTracker(
         ratio=BARGE_SPIKE_RATIO,
         min_mic=float(BARGE_RMS_THRESHOLD),
         hold_frames=BARGE_HOLD_FRAMES,
         calibrate_frames=max(4, int(round(BARGE_CALIBRATE_SEC / frame_s))),
         hangover_frames=max(0, int(round(BARGE_HANGOVER_SEC / frame_s))),
+        coupling=calibration.get("coupling"),
+        room=calibration.get("room", 0.0),
     )
     vad = webrtcvad.Vad(2)
     # Keep a little audio from before the hit so the first word isn't clipped.
@@ -166,7 +240,7 @@ def monitor_barge_in(
         frame = np.ascontiguousarray(frames[:, 0])
         if frame.shape[0] != FRAME_SAMPLES:
             return None
-        return frame
+        return mic_processor.process(frame)
 
     def _is_speech(frame: np.ndarray) -> bool:
         try:
@@ -175,6 +249,7 @@ def monitor_barge_in(
             return False
 
     with sd.InputStream(
+        device=configured_input_device(),
         samplerate=SAMPLE_RATE,
         channels=1,
         dtype="int16",
@@ -182,6 +257,9 @@ def monitor_barge_in(
         latency="low",
     ) as stream:
         while not stop_event.is_set():
+            shutdown = runtime_stop_event()
+            if shutdown is not None and shutdown.is_set():
+                return False
             frame = _read(stream)
             if frame is None:
                 continue
@@ -192,12 +270,23 @@ def monitor_barge_in(
             # Deciding now would treat her own voice, once it starts, as
             # the user. Arm once we've actually heard playback.
             play_rms = playback_meter.recent()
+            rms = float(np.sqrt(np.mean(frame.astype(np.float32) ** 2)))
+            vad_speech = _is_speech(frame)
             if playback_meter.active and play_rms >= 0.02:
                 seen_playback = True
             if not seen_playback:
+                if not playback_meter.active:
+                    tracker.observe_room(rms, vad_speech, before_playback=True)
+                    if not tracker.calibrated and ux is not None:
+                        ux.pop("_barge_calibration", None)
                 continue
-            rms = float(np.sqrt(np.mean(frame.astype(np.float32) ** 2)))
-            if not tracker.push(rms, _is_speech(frame), play_rms):
+            fired = tracker.push(rms, vad_speech, play_rms)
+            if tracker.calibrated and ux is not None and device_key is not None:
+                ux["_barge_calibration"] = {
+                    "coupling": tracker.coupling, "room": tracker.room,
+                    "at": time.monotonic(), "devices": device_key,
+                }
+            if not fired:
                 continue
 
             label = f" ({state_label})" if state_label else ""
@@ -212,6 +301,8 @@ def monitor_barge_in(
             utter = list(preroll)
             silence_run = 0
             while len(utter) < max_utter_frames:
+                if shutdown is not None and shutdown.is_set():
+                    return False
                 frame = _read(stream)
                 if frame is None:
                     continue

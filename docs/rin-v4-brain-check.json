@@ -1,0 +1,28 @@
+{
+  "errors": [],
+  "model": "rin-full-quality-v4",
+  "asset_sha256": "2e41f78ca18e8a9e9aa5e1c99b8aa09fc63ab5fb7f29c84eb83153f8410bd31e",
+  "maximum_visible_mouth": 0.6191367102287746,
+  "render_samples": 80,
+  "phases": [
+    "idle",
+    "processing",
+    "speaking"
+  ],
+  "render_stats": {
+    "fps": 60.00495908752791,
+    "draw_calls": 4,
+    "triangles": 1269332,
+    "cpu_frame_median_ms": 0.40000000037252903,
+    "cpu_frame_p95_ms": 2.099999999627471
+  },
+  "brain_model": "qwen3.8:27b",
+  "brain_returned_text": true,
+  "audio_clips": 2,
+  "azure_viseme_events": 29,
+  "synthesis_failures": 0,
+  "turn_seconds": 3.77,
+  "reply_words": 8,
+  "final_mouth": 0.0,
+  "ok": true
+}

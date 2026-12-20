@@ -23,6 +23,10 @@ class TurnResult:
     should_sleep: bool = False
     should_exit: bool = False
     actions_executed: List[Dict[str, Any]] = field(default_factory=list)
+    # Carried to voice/text surfaces so private turns cannot enter training
+    # or memorable-moment storage after the core pipeline has handled them.
+    allow_persistence: bool = True
+    brain_source: str = ""
 
 
 __all__ = ["ParsedActions", "TurnResult"]

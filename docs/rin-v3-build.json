@@ -1,0 +1,55 @@
+{
+  "source": "assets/rin/blender/face-v2/rin-face-v2.blend",
+  "runtime_asset": "assets/rin/blender/production-v3/rin-runtime-v3.glb",
+  "triangles_before": 1269332,
+  "triangles_after": 390216,
+  "face_triangles": 13453,
+  "deform_bones": 26,
+  "morph_targets": [
+    "JawOpen",
+    "Smile",
+    "Concern",
+    "BrowRaise",
+    "BlinkLeft",
+    "BlinkRight"
+  ],
+  "bytes": 35152368,
+  "sha256": "4d7f1563feda273cbd4b444080f9f1ea2165c03bde196e86e0e18c3d7f516db5",
+  "original_8k_color_retained_in_master": true,
+  "runtime_images": [
+    {
+      "name": "Image_0",
+      "source": [
+        8192,
+        8192
+      ],
+      "runtime": [
+        4096,
+        4096
+      ]
+    },
+    {
+      "name": "Image_1",
+      "source": [
+        4096,
+        4096
+      ],
+      "runtime": [
+        2048,
+        2048
+      ]
+    },
+    {
+      "name": "Image_2",
+      "source": [
+        4096,
+        4096
+      ],
+      "runtime": [
+        2048,
+        2048
+      ]
+    }
+  ],
+  "build_seconds": 40.83
+}

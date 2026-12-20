@@ -1,0 +1,82 @@
+{
+  "errors": [],
+  "captures": [
+    {
+      "name": "Idle",
+      "time": 0,
+      "path": "assets\\rin\\blender\\face-v2\\review\\web-idle.png"
+    },
+    {
+      "name": "Wave",
+      "time": 1.5,
+      "path": "assets\\rin\\blender\\face-v2\\review\\web-wave.png"
+    },
+    {
+      "name": "LookAround",
+      "time": 1.5,
+      "path": "assets\\rin\\blender\\face-v2\\review\\web-lookaround.png"
+    },
+    {
+      "name": "WalkInPlace",
+      "time": 0.25,
+      "path": "assets\\rin\\blender\\face-v2\\review\\web-walkinplace.png"
+    },
+    {
+      "name": "Rest",
+      "time": 0,
+      "path": "assets\\rin\\blender\\face-v2\\review\\web-rest.png"
+    }
+  ],
+  "model": "assets\\rin\\blender\\face-v2\\rin-face-v2.glb",
+  "model_sha256": "335705d737f870706c04939ca0b5808c1e6d64656a55cd6262dc0734c960b241",
+  "info": {
+    "animations": [
+      {
+        "name": "Idle",
+        "duration": 8
+      },
+      {
+        "name": "LookAround",
+        "duration": 6
+      },
+      {
+        "name": "WalkInPlace",
+        "duration": 1
+      },
+      {
+        "name": "Wave",
+        "duration": 3
+      }
+    ],
+    "skins": 2,
+    "bones": [
+      "Hips",
+      "Spine",
+      "Chest",
+      "Neck",
+      "Head",
+      "ShoulderL",
+      "UpperArmL",
+      "ForearmL",
+      "HandL",
+      "ShoulderR",
+      "UpperArmR",
+      "ForearmR",
+      "HandR",
+      "ThighL",
+      "ShinL",
+      "FootL",
+      "ToesL",
+      "ThighR",
+      "ShinR",
+      "FootR",
+      "ToesR"
+    ],
+    "vertices": 691263,
+    "triangles": 1269332
+  },
+  "finite_skin_samples": true,
+  "maximum_wave_sample_displacement_m": 0.4755954196608144,
+  "idle_to_unanimated_rest_max_sample_difference_m": 2.3854015483955454e-07,
+  "ok": true
+}

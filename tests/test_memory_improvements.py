@@ -1,4 +1,5 @@
 import time
+from types import SimpleNamespace
 
 from memory import MemoryStore
 from memory.decider import _should_be_provisional
@@ -63,3 +64,52 @@ def test_recent_conversation_survives_restart(tmp_path):
     finally:
         session.set_persistence_path(None)
         session._session_history.pop("u-restart", None)
+        session._session_persistable_history.pop("u-restart", None)
+
+
+def test_expanded_history_is_retained_and_restored_after_restart(tmp_path):
+    from config import SESSION_HISTORY_PAIRS
+    user = 'u-expanded-history'
+    session.set_persistence_path(str(tmp_path / 'expanded.db'))
+    try:
+        for i in range(SESSION_HISTORY_PAIRS + 4):
+            session.add_turn_to_history(user, f'question {i}', f'answer {i}')
+        recent = session.get_recent_turns(user, max_pairs=SESSION_HISTORY_PAIRS)
+        assert len(recent) == SESSION_HISTORY_PAIRS
+        assert recent[0] == ('question 4', 'answer 4')
+        session._session_history.pop(user, None)
+        session._session_persistable_history.pop(user, None)
+        session._loaded_users.discard(user)
+        assert session.get_recent_turns(user, max_pairs=SESSION_HISTORY_PAIRS) == recent
+    finally:
+        session.set_persistence_path(None)
+        session._session_history.pop(user, None)
+        session._session_persistable_history.pop(user, None)
+
+
+def test_semantic_results_enforce_sqlite_user_and_status(tmp_path, monkeypatch):
+    store = _store(tmp_path)
+    _add(store, mtype="profile", key="visible", value="public fact")
+    _add(store, mtype="profile", key="hidden", value="deleted fact")
+    other = MemoryItem.new(
+        user_id="u2", mtype="profile", key="private", value="another user's fact",
+        confidence=0.9, evidence="test", ttl_days=365, source="test",
+    )
+    store.upsert(other)
+    # Simulate an old index and inconsistent legacy metadata. SQLite's
+    # owner/status columns remain authoritative even if Chroma is stale.
+    store._conn.execute("UPDATE memories SET status='deleted' WHERE key='hidden'")
+    store._conn.commit()
+    rows = store._conn.execute("SELECT memory_id FROM memories").fetchall()
+    hits = [SimpleNamespace(memory_id=row[0], score=0.9, metadata={}) for row in rows]
+    fake_embedder = SimpleNamespace(query=lambda **kwargs: hits)
+    monkeypatch.setattr(store, "_ensure_embedder", lambda: fake_embedder)
+
+    assert [r["key"] for r in store.query_semantic("u1", "fact", top_k=10)] == ["visible"]
+
+
+def test_merging_a_user_into_itself_cannot_delete_memories(tmp_path):
+    store = _store(tmp_path)
+    _add(store, mtype="profile", key="name", value="Alice")
+    assert store.merge_user_files("u1", "u1", keep_source=False)
+    assert store.peek("u1", "profile", "name")["value"] == "Alice"

@@ -5,14 +5,14 @@ needs to:
 
 1. Build the runtime/memory/history/tone context block (``build_brain_context``).
 2. Optionally re-run the brain to consume tool results (``handle_brain_tool_calls``).
-3. Sanitize / normalize the reply, kick off background memory writes, log
-   the session turn (``finalize_turn``).
+3. Queue background memory and session-summary writes.
 
 Each of these used to live inline in the orchestrator; pulling them out
 shrinks ``_core.process_text_turn`` to its decision flow.
 """
 from __future__ import annotations
 
+import time
 from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -47,13 +47,10 @@ from runtime.session import (
     try_acquire_summary_update_lock,
     update_session_summary,
 )
-from runtime.session_log import log_session_turn
 from runtime.summarizers import get_user_label as _get_user_label
 from runtime.text_utils import (
     is_affirmation as _is_affirmation,
     is_negation as _is_negation,
-    reply_claims_tool_use as _reply_claims_tool_use,
-    sanitize_model_reply as _sanitize_model_reply,
 )
 from runtime.tool_dispatch import format_tool_preview
 from tools import parse_tool_calls, render_tool_results_block
@@ -70,6 +67,7 @@ CallFn = Callable[[str, str, Dict[str, Any]], str]
 # audio path on its music queue).
 _RESULT_DATA_PASSTHROUGH_TOOLS = frozenset({
     "play_music",
+    "play_video",
 })
 
 
@@ -82,6 +80,7 @@ _SIMPLE_TOOL_RESULT_REPLY = frozenset({
     "write_file",
     "write_file_chunk",
     "play_music",
+    "play_video",
     "generate_image",
 })
 
@@ -103,19 +102,28 @@ def needs_user_confirmation(tool_executor: Any, name: str) -> bool:
     return True
 
 
-def stage_tool_confirmation(state: RuntimeState, name: str, args: Dict[str, Any], raw: str = "") -> str:
+def stage_tool_confirmation(
+    state: RuntimeState, name: str, args: Dict[str, Any], raw: str = "",
+    *, continuation: Optional[Dict[str, Any]] = None,
+) -> str:
     """Park a tool call until the user says yes; returns the question to ask.
 
     ``try_pending_tool_call`` runs it with confirmed=True on the next turn.
     """
     state.pending_tool_call = {
+        "staged_at": time.time(),
         "name": name,
         "args": args,
         "raw": raw,
         "voice_score": state.recognized_voice_score,
         "voice_threshold": state.recognized_voice_threshold,
         "user_id": state.user_id,
+        "surface": getattr(state, "reminder_surface", "local"),
+        "private": bool(getattr(state, "turn_private", False) or (continuation or {}).get("private")),
+        "audit_private": bool(not MEMORY_ENABLED or not state.memory_write_enabled or (continuation or {}).get("audit_private")),
     }
+    if continuation is not None:
+        state.pending_tool_call["native_continuation"] = continuation
     preview = format_tool_preview(name, args) or name.replace("_", " ")
     print(f"[TOOLS] awaiting user confirmation for {name}")
     return f"I can do that: {preview}. Want me to go ahead?"
@@ -272,6 +280,8 @@ def handle_brain_tool_calls(
             confirmed=True,
             trace_id=trace_id,
             user_id=state.user_id,
+            surface=state.reminder_surface,
+            private=state.turn_private or not MEMORY_ENABLED or not state.memory_write_enabled,
         )
         tool_results.append(res)
         entry: Dict[str, Any] = {
@@ -364,8 +374,8 @@ def schedule_session_summary_async(
 
     Skips the work entirely for private turns or memory-meta requests.
     """
-    if not allow_memory_this_turn:
-        print("[SESSION SUMMARY] skipped (private turn)")
+    if not allow_memory_this_turn or not MEMORY_ENABLED or not state.memory_write_enabled:
+        print("[SESSION SUMMARY] skipped (memory writing disabled or private turn)")
         return
     if _is_memory_meta_request(text_for_brain):
         print("[SESSION SUMMARY] skipped (meta request)")
@@ -392,7 +402,7 @@ def schedule_session_summary_async(
                 previous_summary=get_session_summary(user_id),
                 user_text=text,
                 assistant_text=reply,
-                recent_history=_session_history_block(user_id, max_lines=24),
+                recent_history=_session_history_block(user_id, max_lines=24, include_private=False),
                 user_label=user_label,
                 assistant_label="Rin",
             )

@@ -43,11 +43,10 @@ InterjectionType = Literal["none", "backchannel", "nudge", "continue_topic", "as
 _EXCITED_PATTERNS = [
     r"\b(omg|wow|amazing|awesome|insane|crazy|sick|fire|hype|let'?s?\s+go|no\s+way|holy)\b",
     r"!{2,}",
-    r"\b(lol|lmao|haha|hahaha)\b",
 ]
 
 _FRUSTRATED_PATTERNS = [
-    r"\b(ugh|frustrated|annoying|stupid|broken|hate|sucks|wtf|damn|crap)\b",
+    r"\b(ugh|frustrated|annoyed|upset|angry|annoying|stupid|broken|hate|sucks|wtf|damn|crap)\b",
     r"\b(doesn'?t\s+work|not\s+working|keeps?\s+(crashing|failing|breaking))\b",
     r"\b(i\s+give\s+up|forget\s+it|never\s+mind)\b",
 ]
@@ -61,11 +60,15 @@ _PLAYFUL_PATTERNS = [
 _SERIOUS_PATTERNS = [
     r"\b(serious|important|need\s+to|have\s+to|must|critical|urgent|deadline)\b",
     r"\b(help\s+me|i\s+need|please\s+help|stuck|confused)\b",
+    r"\b(stop\s+joking|no\s+jokes|be\s+serious)\b",
 ]
 
 _SAD_PATTERNS = [
-    r"\b(sad|depressed|lonely|miss|lost|grief|crying|cried|hurt)\b",
+    r"\b(sad|depressed|lonely|grief|grieving|crying|cried|heartbroken)\b",
     r"\b(not\s+(ok|okay|fine|great|good)|feeling\s+down|bad\s+day)\b",
+    r"\bi\s+miss\s+(you|him|her|them|my)\b",
+    r"\b(?:lost|losing)\s+(?:my|a)\s+(?:friend|parent|father|mother|dad|mom|"
+    r"brother|sister|partner|wife|husband|dog|cat)\b",
 ]
 
 _CURIOUS_PATTERNS = [
@@ -73,12 +76,80 @@ _CURIOUS_PATTERNS = [
     r"\?{1,}",
 ]
 
+# Explicit invitations to play should not become a solemn helpdesk exchange
+# just because they contain "need", "worst", or a joking complaint about puns.
+_PLAY_INVITATION_RE = re.compile(
+    r"\b(?:roast\s+(?:me|my\b)|banter(?:\s+with\s+me)?|fight\s+me|"
+    r"(?:tell|give)\s+me\s+(?:a|your|another|the)\s+(?:(?:worst|best|terrible|bad|dad)\s+)?(?:joke|pun)|"
+    r"(?:i\s+need|let.s\s+hear)\s+your\s+(?:worst|best|terrible|bad)\s+(?:joke|pun)|"
+    r"i\s+hate\s+your\s+(?:puns|jokes).*\b(?:lol|lmao|haha))\b",
+    re.IGNORECASE,
+)
+_EXPLICIT_TROUBLE_RE = re.compile(
+    r"\b(?:frustrated|annoyed|upset|angry|urgent|critical|deadline|"
+    r"stop\s+joking|no\s+jokes|be\s+serious|please\s+help|"
+    r"not\s+working|doesn.t\s+work|keeps?\s+(?:crashing|failing|breaking))\b",
+    re.IGNORECASE,
+)
+
+_DARK_HUMOR_INVITATION_RE = re.compile(
+    r"(?:^|[.!?,;:]\s*|\b(?:but|so)\s+)"
+    r"(?:(?:hey\s+)?rin[,\s]+)?(?:(?:can|could|would)\s+you\s+)?(?:please\s+)?"
+    r"(?:(?:tell|give)\s+me\s+|i\s+(?:want|need|could\s+use)\s+)"
+    r"(?:(?:a|another|your|some|the)\s+)?(?:(?:really|very)\s+)?"
+    r"(?:dark(?:est)?|morbid|gallows|bleak|twisted|edgy)\s+(?:humou?r|jokes?)\b",
+    re.IGNORECASE,
+)
+_STOP_JOKING_RE = re.compile(
+    r"\b(?:stop\s+joking|no\s+(?:(?:dark|more)\s+)?jokes|be\s+serious|"
+    r"(?:don't|do\s+not)\s+(?:joke|roast|tease)|not\s+(?:a\s+joke|joking))\b",
+    re.IGNORECASE,
+)
+
+# Only mask explicitly denied negative cues. Do not mask "not okay", or
+# contrastive constructions such as "not only sad" which still express pain.
+_NEGATED_AFFECT_RE = re.compile(
+    r"\b(?:not|never|no\s+longer|(?:is|are|was|were|do|does|did)n?'t)\s+"
+    r"(?:(?:really|very|that|so|even|feeling|feel)\s+){0,3}"
+    r"(?:sad|depressed|lonely|heartbroken|frustrated|annoyed|upset|angry|"
+    r"annoying|stupid|broken|hate|hates|sucks)\b",
+    re.IGNORECASE,
+)
+
+
+def requests_quiet(text: str) -> bool:
+    """Explicit requests for space suppress idle speech until conversation resumes."""
+    text = (text or "").casefold().replace("’", "'")
+    # "Don't be quiet" and "don't stop talking" invite conversation.
+    text = re.sub(r"\b(?:don't|do not)\s+(?:be\s+quiet|stop\s+(?:talking|speaking))\b", "", text)
+    return bool(re.search(
+        r"(?:^|[.!?,]\s*|\bplease\s+)(?:(?:hey\s+)?rin[,\s]+)?"
+        r"(?:(?:can|could|would)\s+you\s+)?(?:please[,\s]+)?"
+        r"(?:(?:be|stay|keep)\s+quiet|"
+        r"(?:stop|don't|do not)\s+(?:talking|speaking|interrupting(?:\s+me)?|asking(?:\s+me)?\s+questions)|"
+        r"give\s+me\s+(?:some\s+)?(?:space|quiet)|let\s+me\s+(?:focus|concentrate)|"
+        r"leave\s+me\s+(?:alone|to\s+(?:work|focus)))\b",
+        text,
+    ))
+
+
+def same_utterance(left: str, right: str) -> bool:
+    """Ignore presentation-only differences when rejecting repeated idle lines."""
+    def normalize(text: str) -> str:
+        return re.sub(r"\W+", " ", (text or "").casefold().replace("’", "'")).strip()
+    return bool(normalize(left)) and normalize(left) == normalize(right)
+
 
 def detect_emotional_tone(text: str) -> EmotionalTone:
     """Lightweight heuristic to detect the emotional tone of user text."""
-    s = (text or "").lower().strip()
+    s = (text or "").lower().replace("\u2019", "'").strip()
     if not s:
         return EmotionalTone.NEUTRAL
+    s = _NEGATED_AFFECT_RE.sub("", s)
+    # An explicit request for gallows humor can be how someone wants to
+    # handle a bad day. Laughter alone still doesn't establish that intent.
+    if _DARK_HUMOR_INVITATION_RE.search(s) and not _STOP_JOKING_RE.search(s):
+        return EmotionalTone.PLAYFUL
 
     scores = {
         EmotionalTone.EXCITED: 0,
@@ -109,8 +180,16 @@ def detect_emotional_tone(text: str) -> EmotionalTone:
             scores[EmotionalTone.CURIOUS] += 1
 
     if max(scores.values()) == 0:
-        return EmotionalTone.NEUTRAL
+        return EmotionalTone.PLAYFUL if _PLAY_INVITATION_RE.search(s) else EmotionalTone.NEUTRAL
 
+    if _PLAY_INVITATION_RE.search(s) and not scores[EmotionalTone.SAD] and not _EXPLICIT_TROUBLE_RE.search(s):
+        return EmotionalTone.PLAYFUL
+
+    # Laughter and emphatic punctuation often soften a complaint or a painful
+    # admission; they must not turn "lol I'm depressed!!" into a hype cue.
+    for tone in (EmotionalTone.SAD, EmotionalTone.FRUSTRATED, EmotionalTone.SERIOUS):
+        if scores[tone]:
+            return tone
     return max(scores, key=lambda k: scores[k])
 
 
@@ -119,10 +198,10 @@ def tone_instruction(tone: EmotionalTone) -> str:
     instructions = {
         EmotionalTone.NEUTRAL: "",
         EmotionalTone.EXCITED: "(The user sounds excited — match their energy, be enthusiastic!)",
-        EmotionalTone.FRUSTRATED: "(The user sounds frustrated — be helpful and empathetic, skip the jokes.)",
+        EmotionalTone.FRUSTRATED: "(The user may be frustrated — address the problem; follow an explicit invitation to sarcasm or dark humor.)",
         EmotionalTone.PLAYFUL: "(The user is being playful — banter back, keep it fun and casual.)",
         EmotionalTone.SERIOUS: "(The user is being serious — be direct and focused, no unnecessary humor.)",
-        EmotionalTone.SAD: "(The user seems down — be warm, gentle, and supportive.)",
+        EmotionalTone.SAD: "(The user seems down — be attentive; invited gallows humor can be supportive too.)",
         EmotionalTone.CURIOUS: "(The user is curious — be informative but keep it conversational.)",
     }
     return instructions.get(tone, "")
@@ -156,6 +235,8 @@ class ConversationContext:
     # she lets the silence sit.
     last_silence_initiated_at: float = 0.0
     silence_followups: int = 0
+    recent_unprompted_lines: List[str] = field(default_factory=list)
+    quiet_requested: bool = False
 
     # User said "hold on" / "wait" / "let me think"
     user_asked_for_time: bool = False
@@ -185,6 +266,7 @@ class ConversationContext:
 
         # A real utterance ends the lull. "Hold on" still buys extra quiet.
         self.silence_followups = 0
+        self.quiet_requested = requests_quiet(text)
         if self._is_thinking_request(text):
             self.user_asked_for_time = True
             self.user_asked_for_time_at = time.time()
@@ -218,6 +300,9 @@ class ConversationContext:
     def note_silence_followup(self) -> None:
         """Count an unprompted line so the next one waits longer."""
         self.silence_followups += 1
+        if self.last_rin_text:
+            self.recent_unprompted_lines.append(self.last_rin_text)
+            self.recent_unprompted_lines = self.recent_unprompted_lines[-6:]
         self.mark_silence_initiated()
 
     def reset_pending_question(self) -> None:
@@ -235,15 +320,16 @@ class ConversationContext:
     def get_dominant_tone(self) -> EmotionalTone:
         """Get the dominant emotional tone from recent history."""
         if not self.tone_history:
-            return EmotionalTone.NEUTRAL
-        # Weight recent tones more heavily
-        recent = self.tone_history[-3:] if len(self.tone_history) >= 3 else self.tone_history
-        from collections import Counter
-        counts = Counter(recent)
-        most_common = counts.most_common(1)
-        if most_common and most_common[0][0] != EmotionalTone.NEUTRAL:
-            return most_common[0][0]
-        return self.current_tone
+            return self.current_tone
+        if self.current_tone in {EmotionalTone.SAD, EmotionalTone.FRUSTRATED, EmotionalTone.SERIOUS}:
+            return self.current_tone
+        # Weight recent tones more heavily; break ties in favor of the newest
+        # turn so a change of subject can also end the previous emotional cue.
+        scores: Dict[EmotionalTone, int] = {}
+        recent = self.tone_history[-3:]
+        for weight, tone in enumerate(recent, start=1):
+            scores[tone] = scores.get(tone, 0) + weight
+        return max(reversed(recent), key=lambda tone: scores[tone])
 
     def get_tone_instruction(self) -> str:
         """Get tone-matching instruction for the current emotional state."""
@@ -251,12 +337,15 @@ class ConversationContext:
 
     @staticmethod
     def _is_thinking_request(text: str) -> bool:
-        t = (text or "").lower()
+        t = (text or "").lower().replace("\u2019", "'").strip()
         return bool(
             re.search(
-                r"\b(hold\s+on|wait|let\s+me\s+think|give\s+me\s+a\s+sec|one\s+sec|um+|uh+|hmm)\b",
+                r"\b(?:hold\s+on|let\s+me\s+think|give\s+me\s+a\s+(?:sec(?:ond)?|moment)|"
+                r"one\s+sec(?:ond)?|wait\s+(?:a\s+)?(?:sec(?:ond)?|moment))\b",
                 t,
             )
+            or re.fullmatch(r"(?:(?:hey[,\s]+)?rin[,\s]+)?(?:please[,\s]+)?"
+                            r"(?:wait|um+|uh+|hmm+)[.!\s]*", t)
         )
 
 
@@ -289,6 +378,8 @@ class GroupConversationContext:
     # Timestamp of Rin's last speech (used for reply-chain detection)
     last_rin_speech_at: float = 0.0
     last_rin_addressed_user: str = ""
+    last_user_speech_at: float = 0.0
+    quiet_requesters: Set[str] = field(default_factory=set)
 
     # --- Response cooldown (prevents rapid-fire replies) ---
     # Minimum seconds between Rin responses in group mode.
@@ -321,13 +412,23 @@ class GroupConversationContext:
     def remove_participant(self, user_id: str) -> None:
         self.participants.discard(user_id)
         self.active_speakers.pop(user_id, None)
+        self.quiet_requesters.discard(user_id)
 
     def record_speech(self, user_id: str, text: str = "") -> None:
         now = time.time()
+        self.last_user_speech_at = now
         self.active_speakers[user_id] = now
+        # Bound history even when no caller queries group busyness (e.g. CLI).
+        self._recent_utterances = [
+            (uid, ts) for uid, ts in self._recent_utterances if ts >= now - 60.0
+        ]
         self._recent_utterances.append((user_id, now))
         self.add_participant(user_id)
         if text:
+            if requests_quiet(text):
+                self.quiet_requesters.add(user_id)
+            else:
+                self.quiet_requesters.discard(user_id)
             self._message_buffer.append((user_id, text, now))
             if len(self._message_buffer) > self.MESSAGE_BUFFER_MAX:
                 self._message_buffer = self._message_buffer[-self.MESSAGE_BUFFER_MAX:]
@@ -384,11 +485,9 @@ class GroupConversationContext:
 
     def silence_since_anyone(self) -> float:
         """Seconds since anyone (including Rin) last spoke."""
-        if not self.active_speakers:
-            return 999.0
-        latest_user = max(self.active_speakers.values())
-        latest = max(latest_user, self.last_rin_speech_at)
-        return time.time() - latest
+        latest_user = max(self.active_speakers.values(), default=0.0)
+        latest = max(latest_user, self.last_user_speech_at, self.last_rin_speech_at)
+        return max(0.0, time.time() - latest) if latest else 999.0
 
     def is_on_cooldown(self) -> bool:
         """True if Rin responded too recently (prevents rapid-fire)."""
@@ -405,6 +504,8 @@ class GroupConversationContext:
         silence, beyond the default window).
         """
         cutoff = time.time() - (window_sec if window_sec is not None else self.MESSAGE_BUFFER_WINDOW_SEC)
+        if max_lines <= 0:
+            return ""
         recent = [(uid, txt, ts) for uid, txt, ts in self._message_buffer if ts >= cutoff]
         if not recent:
             return ""
@@ -442,7 +543,8 @@ def is_addressed_to_rin(
 
     # Rule 1: explicit address by keyword
     for kw in address_keywords:
-        if kw in s:
+        keyword = kw.strip().lower()
+        if keyword and re.search(r"(?<!\w)" + re.escape(keyword) + r"(?!\w)", s):
             return True
 
     # Rule 2: Rin asked a question and this user is responding
@@ -566,7 +668,7 @@ def silence_required(
         return None
     if not ctx.last_rin_speech_at or not ctx.last_user_speech_at:
         return None
-    if _is_signoff(ctx.last_rin_text):
+    if ctx.quiet_requested or _is_signoff(ctx.last_rin_text) or _is_signoff(ctx.last_user_text):
         return None
     if ctx.silence_followups == 0:
         # A real unanswered question gets a shorter pause than an exchange
@@ -674,22 +776,17 @@ def _continue_topic_prompt(attempt: int, *, pending_question: bool) -> str:
             "This is your last unprompted line for now. Wind down kindly and "
             "leave the door open. Do not ask a question."
         )
+    from brains.prompts import PERSONA_BRIEF
     return (
-        "You are Rin, talking to a friend. The conversation went quiet.\n"
+        f"{PERSONA_BRIEF} You are talking to a friend, and the conversation went quiet.\n"
         f"{goal}\n"
-        "ONE line, max 14 words, casual, contractions. "
-        'Never say "what\'s on your mind", "what do you think", "how can I help", '
-        '"anything else", or "let me know". '
+        "ONE short line, casual and specific to the supplied conversation. "
+        "A playful opinion, curious question, or fresh angle on a shared joke is welcome when the mood fits. "
+        "Use only the supplied history; don't invent facts or shared experiences. "
+        "If they seem upset, be gentle. If nothing useful or fun comes to mind, return an empty reply. "
+        'Avoid generic closers like "what\'s on your mind", "how can I help", or "anything else". '
         "No ACTION lines. No quotes around the line."
     )
-
-
-# Spoken when the local model doesn't return a usable line. Indexed by attempt.
-_FOLLOWUP_FALLBACKS = (
-    ("Still with you.", "No rush.", "I'll be right here."),
-    ("All good, I'm around.", "Take your time.", "Not going anywhere."),
-    ("I'll leave you to it.", "Ping me when you want to pick that back up.", "Okay, I'll hush."),
-)
 
 
 def generate_continue_topic_line(ctx: ConversationContext, call_local, attempt: int = 0) -> str:
@@ -698,6 +795,8 @@ def generate_continue_topic_line(ctx: ConversationContext, call_local, attempt: 
     ``attempt`` is how many unprompted lines she has already spoken this lull
     (0 = first). Returns "" when there is no conversation to continue.
     """
+    if ctx.quiet_requested or _is_signoff(ctx.last_user_text):
+        return ""
     user_part = (ctx.last_user_text or "").strip()[:300]
     rin_part = (ctx.last_rin_text or "").strip()[:300]
     if not user_part and not rin_part:
@@ -721,9 +820,9 @@ def generate_continue_topic_line(ctx: ConversationContext, call_local, attempt: 
         or len(line) >= 200
         or line.upper().startswith("ACTION:")
         or is_stock_closer(line)
+        or any(same_utterance(line, previous) for previous in [ctx.last_rin_text, *ctx.recent_unprompted_lines])
     ):
-        pool = _FOLLOWUP_FALLBACKS[min(max(attempt, 0), len(_FOLLOWUP_FALLBACKS) - 1)]
-        line = pool[attempt % len(pool)]
+        return ""
     return line
 
 
@@ -745,9 +844,6 @@ _STOCK_CLOSER_RE = re.compile(
     r"(?:"
     r"what(?:'s|\s+is)\s+on\s+your\s+mind(?:\s+today|\s+though)?"
     r"|what(?:'re|\s+are)\s+you\s+thinking(?:\s+about)?"
-    r"|what\s+do\s+you\s+think"
-    r"|what(?:'s|\s+is)\s+up"
-    r"|what(?:'s|\s+is)\s+going\s+on"
     r"|anything\s+else(?:\s+on\s+your\s+mind)?"
     r"|what\s+else(?:\s+is\s+on\s+your\s+mind)?"
     r"|let\s+me\s+know\s+if\s+you\s+need(?:\s+anything|\s+me)?"
@@ -763,7 +859,6 @@ _GLUED_CLOSER_RE = re.compile(
     r"(?:\s*[—–-]\s*|\s*,\s*)(?:so\s+)?"
     r"(?:"
     r"what(?:'s|\s+is)\s+on\s+your\s+mind(?:\s+today)?"
-    r"|what\s+do\s+you\s+think"
     r"|anything\s+else"
     r"|let\s+me\s+know\s+if\s+you\s+need\s+anything"
     r"|how\s+can\s+i\s+help"

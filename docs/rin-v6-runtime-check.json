@@ -1,0 +1,627 @@
+{
+  "model_id": "rin-articulated-v6",
+  "model_sha256": "c3344d2a2f3b185df575a1a0459a03820f34f72476e24de7b611f71043c1ca0b",
+  "asset": "assets\\rin\\blender\\production-v6\\rin-articulated-v6.glb",
+  "errors": [],
+  "poses": [
+    {
+      "action": "celebrate",
+      "finite": true,
+      "contact": [
+        0,
+        0.002709799235627148,
+        0
+      ],
+      "companion": [
+        0.62,
+        1.727,
+        0.16
+      ],
+      "companion_glow": 1.3
+    },
+    {
+      "action": "climb",
+      "finite": true,
+      "contact": [
+        0,
+        0.17979141943039734,
+        0
+      ],
+      "companion": [
+        0.621,
+        1.71,
+        0.16
+      ],
+      "companion_glow": 1.3
+    },
+    {
+      "action": "dance",
+      "finite": true,
+      "contact": [
+        0,
+        -0.008081507082174305,
+        0
+      ],
+      "companion": [
+        0.615,
+        1.716,
+        0.16
+      ],
+      "companion_glow": 1.3
+    },
+    {
+      "action": "fall",
+      "finite": true,
+      "contact": [
+        0,
+        0.007711850960465998,
+        0
+      ],
+      "companion": [
+        0.522,
+        1.603,
+        0.16
+      ],
+      "companion_glow": 1.3
+    },
+    {
+      "action": "floor_sit",
+      "finite": true,
+      "contact": [
+        0,
+        0.31995079775190866,
+        0
+      ],
+      "companion": [
+        0.522,
+        0.703,
+        0.16
+      ],
+      "companion_glow": 1.3
+    },
+    {
+      "action": "held",
+      "finite": true,
+      "contact": [
+        0,
+        -0.009108166259473041,
+        0
+      ],
+      "companion": [
+        0.52,
+        1.613,
+        0.16
+      ],
+      "companion_glow": 1.3
+    },
+    {
+      "action": "hop",
+      "finite": true,
+      "contact": [
+        0,
+        0.00371159674367976,
+        0
+      ],
+      "companion": [
+        0.631,
+        1.754,
+        0.16
+      ],
+      "companion_glow": 1.3
+    },
+    {
+      "action": "idle",
+      "finite": true,
+      "contact": [
+        0,
+        0.004709862541825972,
+        0
+      ],
+      "companion": [
+        0.534,
+        1.484,
+        0.16
+      ],
+      "companion_glow": 1.3
+    },
+    {
+      "action": "inspect",
+      "finite": true,
+      "contact": [
+        0,
+        1.1512021037970106,
+        0
+      ],
+      "companion": [
+        -0.514,
+        1.132,
+        0.16
+      ],
+      "companion_glow": 1.3
+    },
+    {
+      "action": "land",
+      "finite": true,
+      "contact": [
+        0,
+        1.148348934248125,
+        0
+      ],
+      "companion": [
+        0.528,
+        1.121,
+        0.16
+      ],
+      "companion_glow": 1.3
+    },
+    {
+      "action": "lie",
+      "finite": true,
+      "contact": [
+        0,
+        0.08380492906398124,
+        0
+      ],
+      "companion": [
+        0.333,
+        0.692,
+        0.16
+      ],
+      "companion_glow": 1.3
+    },
+    {
+      "action": "lie_kick",
+      "finite": true,
+      "contact": [
+        0,
+        0.08380492906398124,
+        0
+      ],
+      "companion": [
+        0.332,
+        0.685,
+        0.16
+      ],
+      "companion_glow": 1.3
+    },
+    {
+      "action": "lie_peek",
+      "finite": true,
+      "contact": [
+        0,
+        0.08380492906398124,
+        0
+      ],
+      "companion": [
+        0.331,
+        0.683,
+        0.16
+      ],
+      "companion_glow": 1.3
+    },
+    {
+      "action": "lie_stretch",
+      "finite": true,
+      "contact": [
+        0,
+        0.08380492906398124,
+        0
+      ],
+      "companion": [
+        0.33,
+        0.748,
+        0.16
+      ],
+      "companion_glow": 1.3
+    },
+    {
+      "action": "lie_wave",
+      "finite": true,
+      "contact": [
+        0,
+        0.08380492906398124,
+        0
+      ],
+      "companion": [
+        0.328,
+        0.689,
+        0.16
+      ],
+      "companion_glow": 1.3
+    },
+    {
+      "action": "peek",
+      "finite": true,
+      "contact": [
+        0,
+        0.00568980869955776,
+        0
+      ],
+      "companion": [
+        0.488,
+        1.454,
+        0.16
+      ],
+      "companion_glow": 1.3
+    },
+    {
+      "action": "pet",
+      "finite": true,
+      "contact": [
+        0,
+        0.00568980869955738,
+        0
+      ],
+      "companion": [
+        0.524,
+        1.458,
+        0.16
+      ],
+      "companion_glow": 1.3
+    },
+    {
+      "action": "reach",
+      "finite": true,
+      "contact": [
+        0,
+        0.00568980869955653,
+        0
+      ],
+      "companion": [
+        -0.522,
+        1.459,
+        0.16
+      ],
+      "companion_glow": 1.3
+    },
+    {
+      "action": "run",
+      "finite": true,
+      "contact": [
+        0,
+        0.009512020780163333,
+        0
+      ],
+      "companion": [
+        -0.386,
+        1.444,
+        0.16
+      ],
+      "companion_glow": 1.3
+    },
+    {
+      "action": "shrug",
+      "finite": true,
+      "contact": [
+        0,
+        0.005689808699556898,
+        0
+      ],
+      "companion": [
+        0.618,
+        1.733,
+        0.16
+      ],
+      "companion_glow": 1.3
+    },
+    {
+      "action": "sit",
+      "finite": true,
+      "contact": [
+        0,
+        1.1512021037970106,
+        0
+      ],
+      "companion": [
+        0.512,
+        1.124,
+        0.16
+      ],
+      "companion_glow": 1.3
+    },
+    {
+      "action": "sit_giggle",
+      "finite": true,
+      "contact": [
+        0,
+        1.1512021037970106,
+        0
+      ],
+      "companion": [
+        -0.529,
+        1.132,
+        0.16
+      ],
+      "companion_glow": 1.3
+    },
+    {
+      "action": "sit_kick",
+      "finite": true,
+      "contact": [
+        0,
+        1.1512021037970106,
+        0
+      ],
+      "companion": [
+        0.51,
+        1.139,
+        0.16
+      ],
+      "companion_glow": 1.3
+    },
+    {
+      "action": "sit_stretch",
+      "finite": true,
+      "contact": [
+        0,
+        1.1512021037970106,
+        0
+      ],
+      "companion": [
+        0.616,
+        1.414,
+        0.16
+      ],
+      "companion_glow": 1.3
+    },
+    {
+      "action": "sit_wave",
+      "finite": true,
+      "contact": [
+        0,
+        1.1512021037970106,
+        0
+      ],
+      "companion": [
+        -0.53,
+        1.144,
+        0.16
+      ],
+      "companion_glow": 1.3
+    },
+    {
+      "action": "sleep",
+      "finite": true,
+      "contact": [
+        0,
+        0.08380492906398124,
+        0
+      ],
+      "companion": [
+        0.322,
+        0.607,
+        0.16
+      ],
+      "companion_glow": 0.25
+    },
+    {
+      "action": "stretch",
+      "finite": true,
+      "contact": [
+        0,
+        0.005689808699556898,
+        0
+      ],
+      "companion": [
+        0.609,
+        1.746,
+        0.16
+      ],
+      "companion_glow": 1.3
+    },
+    {
+      "action": "walk",
+      "finite": true,
+      "contact": [
+        0,
+        0.0010300275689058107,
+        0
+      ],
+      "companion": [
+        0.479,
+        1.488,
+        0.16
+      ],
+      "companion_glow": 1.3
+    },
+    {
+      "action": "wave",
+      "finite": true,
+      "contact": [
+        0,
+        0.005689808699556898,
+        0
+      ],
+      "companion": [
+        -0.525,
+        1.46,
+        0.16
+      ],
+      "companion_glow": 2.7
+    },
+    {
+      "action": "yawn",
+      "finite": true,
+      "contact": [
+        0,
+        0.005689808699556898,
+        0
+      ],
+      "companion": [
+        0.614,
+        1.727,
+        0.16
+      ],
+      "companion_glow": 1.3
+    }
+  ],
+  "captures": [
+    "assets/rin/blender/production-v6/review/runtime/held.png",
+    "assets/rin/blender/production-v6/review/runtime/idle.png",
+    "assets/rin/blender/production-v6/review/runtime/lie.png",
+    "assets/rin/blender/production-v6/review/runtime/run.png",
+    "assets/rin/blender/production-v6/review/runtime/sit.png",
+    "assets/rin/blender/production-v6/review/runtime/sleep.png",
+    "assets/rin/blender/production-v6/review/runtime/stretch.png",
+    "assets/rin/blender/production-v6/review/runtime/walk.png",
+    "assets/rin/blender/production-v6/review/runtime/wave.png"
+  ],
+  "motion": {
+    "sequence": [
+      "idle",
+      "walk",
+      "wave",
+      "idle",
+      "sit",
+      "idle",
+      "hop",
+      "idle",
+      "run",
+      "idle"
+    ],
+    "crossfade": [
+      {
+        "into": "walk",
+        "peak_angular_acceleration": 451.9
+      },
+      {
+        "into": "wave",
+        "peak_angular_acceleration": 456.9
+      },
+      {
+        "into": "idle",
+        "peak_angular_acceleration": 116.3
+      },
+      {
+        "into": "sit",
+        "peak_angular_acceleration": 6.4
+      },
+      {
+        "into": "idle",
+        "peak_angular_acceleration": 6.4
+      },
+      {
+        "into": "hop",
+        "peak_angular_acceleration": 63.3
+      },
+      {
+        "into": "idle",
+        "peak_angular_acceleration": 22.7
+      },
+      {
+        "into": "run",
+        "peak_angular_acceleration": 451.9
+      },
+      {
+        "into": "idle",
+        "peak_angular_acceleration": 488.2
+      }
+    ],
+    "inertial": [
+      {
+        "into": "walk",
+        "peak_angular_acceleration": 109.6
+      },
+      {
+        "into": "wave",
+        "peak_angular_acceleration": 104
+      },
+      {
+        "into": "idle",
+        "peak_angular_acceleration": 93.7
+      },
+      {
+        "into": "sit",
+        "peak_angular_acceleration": 4.5
+      },
+      {
+        "into": "idle",
+        "peak_angular_acceleration": 4.4
+      },
+      {
+        "into": "hop",
+        "peak_angular_acceleration": 120.7
+      },
+      {
+        "into": "idle",
+        "peak_angular_acceleration": 18.2
+      },
+      {
+        "into": "run",
+        "peak_angular_acceleration": 130
+      },
+      {
+        "into": "idle",
+        "peak_angular_acceleration": 219.9
+      }
+    ],
+    "secondary_peak": {
+      "HairSwayL": {
+        "x": 0.06690798884819468,
+        "z": 0.05034140743702938
+      },
+      "HairSwayR": {
+        "x": 0.058995930999512065,
+        "z": 0.044131148447246464
+      },
+      "HairSwayBack": {
+        "x": 0.058966194471373225,
+        "z": 0.025579770103701088
+      },
+      "JacketHemL": {
+        "x": 0.02830744170600643,
+        "z": 0.06948770006820047
+      },
+      "JacketHemR": {
+        "x": 0.028352362740243074,
+        "z": 0.05911412200322509
+      },
+      "JacketHemBack": {
+        "x": 0.05737688369769722,
+        "z": 0.058360177952517724
+      },
+      "JacketCollarL": {
+        "x": 0.00679712701478068,
+        "z": 0.017879261477675944
+      },
+      "JacketCollarR": {
+        "x": 0.006751421007555057,
+        "z": 0.015621210135110314
+      }
+    },
+    "lift_peak": 0.15666604114917915,
+    "finite": true,
+    "companion_moved": true,
+    "companion_finite": true,
+    "companion": {
+      "loaded": true,
+      "position": [
+        0.594770823625857,
+        1.4602000907937935,
+        0.16
+      ],
+      "rotation": [
+        0.012984717777676118,
+        -0.5659613802899982,
+        -0.0768439292125507
+      ],
+      "spin": 0.45093866333881194,
+      "gyro": 0.5436999976000114,
+      "glow": 1.3,
+      "finite": true,
+      "parts": [
+        "Companion_Amber",
+        "Companion_Brass",
+        "Companion_DarkMetal",
+        "Companion_Glass",
+        "Companion_Ivory",
+        "Companion_Lens",
+        "Companion_TealLine"
+      ]
+    },
+    "mean_peak_crossfade": 229.3,
+    "mean_peak_inertial": 89.4
+  },
+  "seconds": 10.64,
+  "ok": true
+}

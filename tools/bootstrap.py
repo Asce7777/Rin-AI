@@ -21,6 +21,7 @@ from config import (
     TOOLS_AUDIT_DIR,
     TOOLS_ENABLED,
     TOOLS_RATE_LIMIT_PER_MIN,
+    TOOL_PLUGINS,
 )
 from tools import ToolAuditLogger, ToolExecutor, build_default_registry, default_permissions
 
@@ -37,7 +38,26 @@ def build_tool_executor(*, workspace_root: Optional[Path] = None) -> Optional[To
     root = workspace_root or Path(__file__).resolve().parent.parent
 
     registry = build_default_registry()
-    audit = ToolAuditLogger(log_dir=Path(TOOLS_AUDIT_DIR))
+    from tools.automation import register_automation_tools
+    register_automation_tools(registry, root=root)
+    from tools.jobs import register_job_tools
+    register_job_tools(registry, root=root)
+    from tools.studio import register_studio_tools
+    register_studio_tools(registry, root=root)
+    if TOOL_PLUGINS:
+        from tools.plugins import load_tool_plugins
+        for report in load_tool_plugins(registry, TOOL_PLUGINS):
+            if report["loaded"]:
+                print(f"[TOOLS] plugin {report['plugin']}: {', '.join(report['tools']) or 'no tools'}")
+            else:
+                print(f"[TOOLS] plugin {report['plugin']} unavailable: {report['error']}")
+    # Her room camera (RIN_PERCEPTION_HOME): its tools come from the camera project's own folder.
+    from runtime.room_camera import register_camera_tools
+    camera = register_camera_tools(registry)
+    if camera is not None:
+        print("[TOOLS] room camera: " + (", ".join(camera["tools"]) if camera["loaded"]
+                                         else "unavailable: " + camera["error"]))
+    audit =ToolAuditLogger(log_dir=Path(TOOLS_AUDIT_DIR))
 
     # Prune stale audit logs now so long-running CLI sessions don't grow
     # unbounded. Imported lazily to avoid widening the module's import graph.

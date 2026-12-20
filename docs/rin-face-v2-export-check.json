@@ -1,0 +1,31 @@
+{
+  "model": "assets/rin/blender/face-v2/rin-face-v2.glb",
+  "model_sha256": "335705d737f870706c04939ca0b5808c1e6d64656a55cd6262dc0734c960b241",
+  "original_import_unchanged": true,
+  "v1_export_unchanged": true,
+  "original_body_hair_maps_byte_identical": true,
+  "retouched_face_map_embedded": true,
+  "triangles": 1269332,
+  "vertices": 691263,
+  "max_export_position_error_m": 0.0,
+  "max_uv_error": 0.0,
+  "body_below_neck_max_displacement_m": 0.0,
+  "eye_line_roll_before_degrees": 12.563646708972488,
+  "eye_line_roll_after_degrees": 1.8957349764295015,
+  "max_mouth_fairing_m": 0.003,
+  "skin_count": 1,
+  "joint_count": 21,
+  "materials": [
+    "Rin_Original8K_SoftNormals",
+    "Rin_Face_CleanAmber_v2"
+  ],
+  "max_influences": 4,
+  "max_weight_sum_error": 1.1920928955078125e-07,
+  "animations": [
+    "Idle",
+    "LookAround",
+    "WalkInPlace",
+    "Wave"
+  ],
+  "ok": true
+}

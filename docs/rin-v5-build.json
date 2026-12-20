@@ -1,0 +1,104 @@
+{
+  "source": "assets/rin/blender/production-v4/rin-full-quality-v4.blend",
+  "source_sha256": "912f485f750a54beb71a5f49e1c99b1212cd02f120d16abd0d646fe0d26e7e98",
+  "runtime_asset": "assets/rin/blender/production-v5/rin-articulated-v5.glb",
+  "authoring_master": "assets/rin/blender/production-v5/rin-articulated-v5.blend",
+  "triangles_before": 1269332,
+  "triangles_after": 1269332,
+  "unused_vertex_cleanup": {
+    "Rin_Face_v4": {
+      "vertices_before": 689007,
+      "vertices_after": 8565,
+      "removed_unused_vertices": 680442
+    }
+  },
+  "source_blend_bytes": 179762535,
+  "authoring_blend_bytes": 109038140,
+  "deform_bones": 64,
+  "twist_joints": [
+    {
+      "name": "UpperArmTwist1.L",
+      "parent": "UpperArm.L",
+      "source": "UpperArm.L",
+      "center": 0.25,
+      "factor": -0.75
+    },
+    {
+      "name": "UpperArmTwist2.L",
+      "parent": "UpperArm.L",
+      "source": "UpperArm.L",
+      "center": 0.6,
+      "factor": -0.4
+    },
+    {
+      "name": "ForearmTwist1.L",
+      "parent": "Forearm.L",
+      "source": "Hand.L",
+      "center": 0.45,
+      "factor": 0.5
+    },
+    {
+      "name": "ForearmTwist2.L",
+      "parent": "Forearm.L",
+      "source": "Hand.L",
+      "center": 0.9,
+      "factor": 1.0
+    },
+    {
+      "name": "UpperArmTwist1.R",
+      "parent": "UpperArm.R",
+      "source": "UpperArm.R",
+      "center": 0.25,
+      "factor": -0.75
+    },
+    {
+      "name": "UpperArmTwist2.R",
+      "parent": "UpperArm.R",
+      "source": "UpperArm.R",
+      "center": 0.6,
+      "factor": -0.4
+    },
+    {
+      "name": "ForearmTwist1.R",
+      "parent": "Forearm.R",
+      "source": "Hand.R",
+      "center": 0.45,
+      "factor": 0.5
+    },
+    {
+      "name": "ForearmTwist2.R",
+      "parent": "Forearm.R",
+      "source": "Hand.R",
+      "center": 0.9,
+      "factor": 1.0
+    }
+  ],
+  "redistributed_limb_vertices": {
+    "Rin_Body_v4": 33689,
+    "Rin_Face_v4": 0,
+    "Rin_Hair_v4": 0,
+    "Rin_Jacket_v4": 183245
+  },
+  "actions": [
+    "Idle",
+    "LookAround",
+    "Rin_Hand_Demo",
+    "Rin_Idle",
+    "Rin_Run",
+    "Rin_Walk",
+    "Rin_Wave",
+    "WalkInPlace",
+    "Wave"
+  ],
+  "morph_targets": [
+    "JawOpen",
+    "Smile",
+    "Concern",
+    "BrowRaise",
+    "BlinkLeft",
+    "BlinkRight"
+  ],
+  "bytes": 103559096,
+  "sha256": "7748c20353fb3a66927b6e819b3fa36f037f05e14b41a45873e8d5fc201be661",
+  "build_seconds": 27.87
+}

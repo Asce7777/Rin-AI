@@ -5,7 +5,7 @@ from Discord's activity API and formats it for LLM context injection.
 """
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 
 try:
     import discord

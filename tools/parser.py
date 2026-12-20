@@ -6,6 +6,8 @@ import re
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple
 
+from runtime.text_utils import reply_lines
+
 
 @dataclass(frozen=True)
 class ToolCall:
@@ -20,9 +22,9 @@ def parse_tool_calls(text: str) -> Tuple[List[ToolCall], str, List[str]]:
     cleaned_lines: List[str] = []
     errors: List[str] = []
 
-    for line in (text or "").splitlines():
+    for line, in_code in reply_lines(text):
         s = line.strip()
-        if not s.upper().startswith("ACTION:TOOL"):
+        if in_code or not s.upper().startswith("ACTION:TOOL"):
             cleaned_lines.append(line)
             continue
 

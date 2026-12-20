@@ -1,0 +1,37 @@
+{
+  "source": "assets/rin/blender/rin-body-rig-v1.blend",
+  "outputs": [
+    "assets\\rin\\blender\\face-v2\\rin-face-v2.blend",
+    "assets\\rin\\blender\\face-v2\\rin-face-v2.glb"
+  ],
+  "triangles": 1269332,
+  "face_triangles": 12304,
+  "head_correction_degrees": 10,
+  "head_correction": "Rest geometry, not animation compensation",
+  "color_edit": "Built-in image_gen eye/mouth retouch, locally blended and baked onto existing facial surface in Blender.",
+  "face_map": "assets/rin/blender/face-v2/rin-face-retouched-v2.png",
+  "face_map_size": [
+    2048,
+    2048
+  ],
+  "face_normal_strength": 0,
+  "original_body_normal_strength": 0.45,
+  "face_shading": {
+    "diffuse_factor": 0.15,
+    "ambient_emission_factor": 0.65,
+    "specular_factor": 0
+  },
+  "maximum_mouth_depth_adjustment_m": 0.003,
+  "original_body_hair_textures_unchanged": true,
+  "model_sha256": "335705d737f870706c04939ca0b5808c1e6d64656a55cd6262dc0734c960b241",
+  "preserved_actions": [
+    "Idle",
+    "Wave",
+    "LookAround",
+    "WalkInPlace"
+  ],
+  "limitations": [
+    "No independent eye gaze, blinking, lip sync or finger controls added.",
+    "Existing clothing rig limitations remain."
+  ]
+}

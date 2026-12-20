@@ -5,7 +5,7 @@ count-caps the JSONL streams that match a known ``prefix_*.jsonl`` pattern
 (session logs, sleep transcripts after the per-day rotation, tool audit logs).
 This module owns the artifacts that don't fit that mold:
 
-* ``screenshots/screen_*.png`` — age-capped at ``SCREENSHOT_RETENTION_DAYS``
+* ``screenshots/screen_*.png`` and ``screenshots/screenshot_*.png`` — age-capped at ``SCREENSHOT_RETENTION_DAYS``
   (default 7 days) with ``SCREENSHOT_DIR_MAX_FILES`` as a secondary count cap.
 * ``training_data/conversations/*.jsonl`` — age-capped at
   ``TRAINING_CONVERSATIONS_RETENTION_DAYS`` (default 30 days). Other training
@@ -37,6 +37,8 @@ from config import (
 
 
 _SECONDS_PER_DAY = 86400.0
+# Screen awareness saves screen_<ms>.png; analyze_screenshot saves screenshot_<utc>.png.
+_SCREENSHOT_PATTERNS = ("screen_*.png", "screenshot_*.png")
 _PRESERVED_TRAINING_FILES = frozenset({
     "feedback.jsonl",
     "dpo_pairs.jsonl",
@@ -99,7 +101,7 @@ def sweep_screenshots(
     max_files: Optional[int] = None,
     now: Optional[float] = None,
 ) -> int:
-    """Delete old screen_*.png files.
+    """Delete old screen_*.png (screen awareness) and screenshot_*.png (on-demand) files.
 
     Returns the number of files deleted across both age and count passes.
     """
@@ -110,9 +112,9 @@ def sweep_screenshots(
     count_cap = SCREENSHOT_DIR_MAX_FILES if max_files is None else max_files
     deleted = 0
     try:
-        files = list(d.glob("screen_*.png"))
+        files = [p for pattern in _SCREENSHOT_PATTERNS for p in d.glob(pattern)]
         deleted += _delete_files_older_than(files, max_age_days=age_days, now=now)
-        survivors = list(d.glob("screen_*.png"))
+        survivors = [p for pattern in _SCREENSHOT_PATTERNS for p in d.glob(pattern)]
         deleted += _trim_to_count(survivors, max_files=count_cap)
     except Exception:
         return deleted

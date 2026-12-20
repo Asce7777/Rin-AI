@@ -9,7 +9,7 @@ from typing import Callable, List, Optional, Tuple
 
 # A boundary is sentence punctuation followed by whitespace, or a newline.
 # Requiring the whitespace keeps "3.50", "Python 3.12" and "youtube.com" whole.
-_BOUNDARY_RE = re.compile(r"[.!?…]+[\"')\]]*\s+|\n+")
+_BOUNDARY_RE = re.compile(r"[.!?…]+[\"')\]”’»]*\s+|\n+")
 _ABBREVIATIONS = {
     "mr", "mrs", "ms", "dr", "prof", "sr", "jr", "st", "vs", "etc", "e.g", "i.e", "approx",
 }
@@ -20,12 +20,14 @@ def _is_false_boundary(piece: str) -> bool:
     words = piece.split()
     if not words:
         return False
-    last = words[-1]
+    last = words[-1].rstrip("\"')]”’»")
     if last.rstrip(".").lower() in _ABBREVIATIONS:
         return True
     if re.fullmatch(r"[A-Z]\.", last):
         return True
-    return len(words) == 1 and bool(re.fullmatch(r"\d{1,2}\.", last))
+    if re.fullmatch(r"(?:[A-Za-z]\.){2,}", last):
+        return True
+    return len(words) == 1 and bool(re.fullmatch(r"\d+\.", last))
 
 
 def pop_sentences(buffer: str) -> Tuple[List[str], str]:
@@ -48,7 +50,11 @@ def pop_sentences(buffer: str) -> Tuple[List[str], str]:
 def sentence_hold_limits() -> Tuple[int, int]:
     """``(first_min_chars, min_chars)`` from config, or ``(0, 0)`` if unset."""
     try:
-        from config import TTS_FIRST_SENTENCE_MIN_CHARS, TTS_SENTENCE_MIN_CHARS
+        from config import TTS_CHUNK_MODE, TTS_FIRST_SENTENCE_MIN_CHARS, TTS_SENTENCE_MIN_CHARS
+        if TTS_CHUNK_MODE == "full":
+            return 2**31, 2**31
+        if TTS_CHUNK_MODE == "sentence":
+            return 0, 0
         return int(TTS_FIRST_SENTENCE_MIN_CHARS), int(TTS_SENTENCE_MIN_CHARS)
     except Exception:
         return 0, 0
@@ -61,6 +67,9 @@ def streaming_sentences(
 ) -> "SentenceStreamer":
     """Build a streamer using the live TTS hold limits when a side is omitted."""
     cfg_first, cfg_min = sentence_hold_limits()
+    from config import TTS_CHUNK_MODE
+    if TTS_CHUNK_MODE in {"full", "sentence"}:
+        first_min_chars, min_chars = cfg_first, cfg_min
     return SentenceStreamer(
         emit,
         cfg_first if first_min_chars is None else first_min_chars,

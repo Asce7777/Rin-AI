@@ -1,0 +1,86 @@
+{
+  "files": [
+    {
+      "file": "rin-authoring-v3.blend",
+      "triangles": 1269332,
+      "deform_bones": 26,
+      "image_sizes": [
+        [
+          2048,
+          2048
+        ],
+        [
+          4096,
+          4096
+        ],
+        [
+          8192,
+          8192
+        ]
+      ],
+      "controls": [
+        {
+          "name": "IK_Leg_L",
+          "effector_error_m": 6.6243332164347825e-06,
+          "pole_alignment": 0.9999998352209332
+        },
+        {
+          "name": "IK_Leg_R",
+          "effector_error_m": 6.54073566264555e-06,
+          "pole_alignment": 0.9999999891595053
+        },
+        {
+          "name": "IK_Arm_L",
+          "effector_error_m": 1.2095725607167348e-07,
+          "pole_alignment": 0.9999999967985786
+        },
+        {
+          "name": "IK_Arm_R",
+          "effector_error_m": 1.2095725607167348e-07,
+          "pole_alignment": 0.9999999967985786
+        }
+      ],
+      "jaw_slider": 0.6000000238418579
+    },
+    {
+      "file": "rin-runtime-v3.blend",
+      "triangles": 390216,
+      "deform_bones": 26,
+      "image_sizes": [
+        [
+          2048,
+          2048
+        ],
+        [
+          4096,
+          4096
+        ]
+      ],
+      "controls": [
+        {
+          "name": "IK_Leg_L",
+          "effector_error_m": 6.6243332164347825e-06,
+          "pole_alignment": 0.9999998352209332
+        },
+        {
+          "name": "IK_Leg_R",
+          "effector_error_m": 6.54073566264555e-06,
+          "pole_alignment": 0.9999999891595053
+        },
+        {
+          "name": "IK_Arm_L",
+          "effector_error_m": 1.2095725607167348e-07,
+          "pole_alignment": 0.9999999967985786
+        },
+        {
+          "name": "IK_Arm_R",
+          "effector_error_m": 1.2095725607167348e-07,
+          "pole_alignment": 0.9999999967985786
+        }
+      ],
+      "jaw_slider": 0.6000000238418579
+    }
+  ],
+  "errors": [],
+  "ok": true
+}

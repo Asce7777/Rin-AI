@@ -45,20 +45,28 @@ VAD_MODE = int(_env("RIN_VAD_MODE", default="1"))
 # Optional input gain to help low mic levels (1.0 = no change)
 AUDIO_INPUT_GAIN = float(_env("RIN_INPUT_GAIN", default="1.0"))
 
+# Pin a physical mic instead of following Windows' changing default. Accepts
+# a device index or a sounddevice name, optionally qualified by its host API.
+AUDIO_INPUT_DEVICE = _env("RIN_INPUT_DEVICE", default="").strip()
+# An AEC speakerphone needs its playback endpoint as well as its microphone.
+AUDIO_OUTPUT_DEVICE = _env("RIN_OUTPUT_DEVICE", default="").strip()
+
+# Streaming microphone DSP; outdoor adds stronger rumble/noise reduction.
+MIC_AUDIO_PROFILE = _env("RIN_MIC_AUDIO_PROFILE", default="standard").strip().lower()
+if MIC_AUDIO_PROFILE not in {"off", "standard", "outdoor"}:
+    raise ValueError("RIN_MIC_AUDIO_PROFILE must be off, standard, or outdoor")
+
 START_SPEECH_FRAMES = int(_env("RIN_VAD_START_FRAMES", default="3"))
 START_RMS_THRESHOLD = int(_env("RIN_VAD_START_RMS", default="90"))
 
 # Treat very low energy as silence even if VAD says "speech"
 END_RMS_SILENCE = int(_env("RIN_VAD_END_RMS", default="80"))
 
-END_SILENCE_FRAMES = int(_env("RIN_VAD_END_SILENCE_FRAMES", default="27"))  # 27 * 30ms ≈ 810ms (hard max)
+END_SILENCE_FRAMES = int(_env("RIN_VAD_END_SILENCE_FRAMES", default="20"))  # 20 * 30ms = 600ms pause
 MIN_TURN_FRAMES = int(_env("RIN_VAD_MIN_TURN_FRAMES", default="10"))         # 10 * 30ms = 300ms
-MAX_TURN_SECONDS = float(_env("RIN_VAD_MAX_TURN_SECONDS", default="15"))
-
-# EOT (end-of-turn) probability style: end when eot_score > threshold for N consecutive frames
-EOT_SCORE_THRESHOLD = float(_env("RIN_EOT_SCORE_THRESHOLD", default="0.75"))
-EOT_CONSECUTIVE_FRAMES = int(_env("RIN_EOT_CONSECUTIVE_FRAMES", default="3"))
-EOT_MIN_SILENCE_FRAMES = int(_env("RIN_EOT_MIN_SILENCE_FRAMES", default="5"))  # min silence before eot_score counts
+MAX_TURN_SECONDS = float(_env("RIN_VAD_MAX_TURN_SECONDS", default="60"))
+TURN_CONTINUATION_ENABLED = _env("RIN_TURN_CONTINUATION_ENABLED", default="1").strip().lower() in {"1", "true", "yes"}
+THINKING_PAUSE_SECONDS = max(0.0, float(_env("RIN_THINKING_PAUSE_SECONDS", default="2.0")))
 
 POST_WAKE_IGNORE_MS = int(_env("RIN_POST_WAKE_IGNORE_MS", default="150"))
 
@@ -80,6 +88,14 @@ WAKEWORD_HOLD_CHUNKS = int(os.environ.get("RIN_WAKEWORD_HOLD_CHUNKS", "2"))  # c
 WAKEWORD_COOLDOWN_SEC = float(os.environ.get("RIN_WAKEWORD_COOLDOWN_SEC", "1.0"))
 
 WAKEWORD_MODEL_PATH = os.environ.get("RIN_WAKEWORD_MODEL_PATH", "").strip()
+if WAKEWORD_MODEL_PATH and not os.path.isfile(WAKEWORD_MODEL_PATH):
+    # The configured file is gone (it was set to a Downloads path, which gets tidied). A copy
+    # with the same name kept in voice_models/ keeps "Hey Rin" working instead of failing at start.
+    _wakeword_copy = os.path.join(os.path.dirname(os.path.abspath(__file__)), "voice_models",
+                                  os.path.basename(WAKEWORD_MODEL_PATH))
+    if os.path.isfile(_wakeword_copy):
+        print(f"[WAKEWORD] {WAKEWORD_MODEL_PATH} is missing; using the copy in voice_models.")
+        WAKEWORD_MODEL_PATH = _wakeword_copy
 WAKEWORD_INFERENCE = os.environ.get("RIN_WAKEWORD_INFERENCE", "tflite").strip().lower()  # "tflite" or "onnx"
 
 # Wakeword stream settle (your fix)
@@ -102,6 +118,7 @@ ALLOW_CLOUD_FALLBACK = _env("RIN_ALLOW_CLOUD_FALLBACK", default="0").strip().low
 # =========================
 LOCAL_WHISPER_MODEL_SIZE = _env("RIN_LOCAL_WHISPER_MODEL", default="small").strip()
 LOCAL_WHISPER_LANGUAGE = _env("RIN_LOCAL_WHISPER_LANG", default="en").strip()
+LOCAL_WHISPER_HOTWORDS = _env("RIN_LOCAL_WHISPER_HOTWORDS", default="Rin").strip()
 LOCAL_WHISPER_DEVICE = _env("RIN_LOCAL_WHISPER_DEVICE", default="cuda").strip()  # "cuda" or "cpu"
 LOCAL_WHISPER_COMPUTE_TYPE = _env("RIN_LOCAL_WHISPER_COMPUTE", default="float16").strip()
 LOCAL_WHISPER_BEAM_SIZE = int(_env("RIN_LOCAL_WHISPER_BEAM", default="1"))
@@ -195,7 +212,8 @@ OPENAI_STORE = _env("RIN_OPENAI_STORE", default="0").strip().lower() in {"1", "t
 OLLAMA_HOST = _env("RIN_OLLAMA_HOST", "RIN_OLLAMA_URL", default="http://127.0.0.1:11434").strip()
 # Windows resolves "localhost" to IPv6 (::1) first while Ollama only listens on
 # IPv4, so every request through "localhost" stalls ~2s before falling back.
-OLLAMA_HOST = OLLAMA_HOST.replace("://localhost", "://127.0.0.1")
+from brains.ollama_http import normalize_ollama_host
+OLLAMA_HOST = normalize_ollama_host(OLLAMA_HOST)
 OLLAMA_AUTO_START = _env("RIN_OLLAMA_AUTO_START", default="1").strip().lower() in {"1", "true", "yes"}
 OLLAMA_AUTO_PULL = _env("RIN_OLLAMA_AUTO_PULL", default="0").strip().lower() in {"1", "true", "yes"}
 OLLAMA_WARMUP = _env("RIN_OLLAMA_WARMUP", default="1").strip().lower() in {"1", "true", "yes"}
@@ -280,6 +298,8 @@ MEMORY_PROVISIONAL_PROMOTE_DAYS = float(_env("RIN_MEMORY_PROVISIONAL_PROMOTE_DAY
 # turns newer than SESSION_RESUME_HOURS are restored when a user is next seen.
 SESSION_PERSIST = _env("RIN_SESSION_PERSIST", default="1").strip().lower() in {"1", "true", "yes"}
 SESSION_RESUME_HOURS = float(_env("RIN_SESSION_RESUME_HOURS", default="12"))
+SESSION_HISTORY_PAIRS = max(12, int(_env("RIN_SESSION_HISTORY_PAIRS", default="32")))
+CHAT_HISTORY_PAIRS = max(1, min(SESSION_HISTORY_PAIRS, int(_env("RIN_CHAT_HISTORY_PAIRS", default="32"))))
 
 # Whether to store assistant "commitments" (usually risky; default off)
 MEMORY_STORE_ASSISTANT_COMMITMENTS = _env("RIN_MEMORY_STORE_ASSISTANT_COMMITMENTS", default="0").strip().lower() in {"1", "true", "yes"}
@@ -299,6 +319,20 @@ DEFAULT_USER_ID = _env("RIN_USER_ID", default="default").strip() or "default"
 # Tools (auditable tool router)
 # =========================
 TOOLS_ENABLED = _env("RIN_TOOLS_ENABLED", default="0").strip().lower() in {"1", "true", "yes"}
+# Trusted local Python extensions, e.g. my_rin_tools:register_tools. Empty by default.
+TOOL_PLUGINS = _env_list("RIN_TOOL_PLUGINS", default="")
+# Named, locally configured background programs. Phone commands are admin DM-only.
+AUTOMATION_ENABLED = _env("RIN_AUTOMATION_ENABLED", default="0").strip().lower() in {"1", "true", "yes"}
+# "Rin, apply to this job": search / apply / status tools. On whenever tools are on, in voice
+# and Discord alike; they only queue work, and the applier itself asks before anything it
+# is not allowed to decide alone. Set RIN_JOB_TOOLS_ENABLED=0 to remove them from chat.
+JOB_TOOLS_ENABLED = _env("RIN_JOB_TOOLS_ENABLED", default="1").strip().lower() in {"1", "true", "yes"}
+# "Rin, how are your videos doing?" / "make a video about ...": status and request tools for her
+# video studio. Requesting only queues; filming stays inside the Studio page's daily budget and
+# posting still waits for approval there. Set RIN_STUDIO_TOOLS_ENABLED=0 to remove them from chat.
+STUDIO_TOOLS_ENABLED = _env("RIN_STUDIO_TOOLS_ENABLED", default="1").strip().lower() in {"1", "true", "yes"}
+# Larger planning budget only for explicit computer/job tasks with these tools enabled.
+AUTOMATION_AGENT_MAX_STEPS = max(1, min(12, int(_env("RIN_AUTOMATION_AGENT_MAX_STEPS", default="8"))))
 TOOLS_AUDIT_DIR = _env("RIN_TOOLS_AUDIT_DIR", default="logs").strip() or "logs"
 TOOLS_ALLOW_DELETE = _env("RIN_TOOLS_ALLOW_DELETE", default="0").strip().lower() in {"1", "true", "yes"}
 # File tools may only write/delete inside this folder (relative to the project root).
@@ -388,7 +422,8 @@ LOCAL_VISION_MODEL = _env("RIN_LOCAL_VISION_MODEL", default="qwen3-vl:8b").strip
 # VRAM vs 6.5 GB at 8k). Screenshots are downscaled to fit: a raw 4K capture is
 # ~8k image tokens on its own.
 OLLAMA_VISION_NUM_CTX = int(_env("RIN_OLLAMA_VISION_NUM_CTX", default="8192"))
-OLLAMA_VISION_KEEP_ALIVE = _env("RIN_OLLAMA_VISION_KEEP_ALIVE", default="-1").strip()   # Set to 5m if different model from chat
+# Release the vision model after idle time so it does not pin VRAM indefinitely.
+OLLAMA_VISION_KEEP_ALIVE = _env("RIN_OLLAMA_VISION_KEEP_ALIVE", default="5m").strip()
 VISION_MAX_IMAGE_SIDE = int(_env("RIN_VISION_MAX_IMAGE_SIDE", default="1920"))
 IMAGE_GEN_MODEL = _env("RIN_IMAGE_GEN_MODEL", default="gpt-image-1").strip()
 SCREENSHOT_DIR = _env("RIN_SCREENSHOT_DIR", default="screenshots").strip() or "screenshots"
@@ -517,6 +552,7 @@ DISCORD_EOT_SILENCE_WRITES = int(_env("RIN_DISCORD_EOT_SILENCE_WRITES", default=
 # Discord STT: optional larger/better Whisper model and beam size for accuracy (slower)
 DISCORD_WHISPER_MODEL = _env("RIN_DISCORD_WHISPER_MODEL", default="").strip() or None  # None = use LOCAL_WHISPER_MODEL_SIZE
 DISCORD_WHISPER_BEAM_SIZE = int(_env("RIN_DISCORD_WHISPER_BEAM_SIZE", default="5"))
+DISCORD_WHISPER_HOTWORDS = _env("RIN_DISCORD_WHISPER_HOTWORDS", default=LOCAL_WHISPER_HOTWORDS).strip()
 DISCORD_WHISPER_CONDITION_ON_PREV = _env("RIN_DISCORD_WHISPER_CONDITION_ON_PREV", default="1").strip().lower() in {"1", "true", "yes"}
 
 # Discord initial prompt for Whisper (domain vocabulary helps accuracy)
@@ -554,12 +590,28 @@ DISCORD_GROUP_BUSY_WINDOW = float(_env("RIN_DISCORD_GROUP_BUSY_WINDOW", default=
 # Speech effects (filler words, self-interruptions)
 ENABLE_SPEECH_EFFECTS = _env("RIN_ENABLE_SPEECH_EFFECTS", default="1").strip().lower() in {"1", "true", "yes"}
 
+# =========================
+# Presence: speaking up unasked
+# =========================
+# How readily Rin talks on her own during a lull in a local voice session:
+# "quiet" (only when spoken to), "normal", or "chatty". The app sets this from
+# Voice & audio; RIN_CLI_SPONTANEOUS=0/1, when present, still forces it off/on.
+CHATTINESS = _env("RIN_CHATTINESS", default="normal").strip().lower()
+if CHATTINESS not in {"quiet", "normal", "chatty"}:
+    raise ValueError("RIN_CHATTINESS must be quiet, normal, or chatty")
+# Spoken heads-up for a hot GPU, low battery, full disk or memory, and job
+# application news (runtime/sentinel.py). Set to 0 to keep her from volunteering them.
+SENTINEL_ENABLED = _env("RIN_SENTINEL_ENABLED", default="1").strip().lower() in {"1", "true", "yes"}
+
 # Hold the opening line until it is at least this long (or the reply ends).
 # A 30-character setup ("What do you call a fake noodle?") plus its punchline
 # should be one clip, not two Azure trips with a gap between them.
-TTS_FIRST_SENTENCE_MIN_CHARS = int(_env("RIN_TTS_FIRST_SENTENCE_MIN_CHARS", default="40"))
+TTS_CHUNK_MODE = _env("RIN_TTS_CHUNK_MODE", default="grouped").strip().lower()
+if TTS_CHUNK_MODE not in {"grouped", "sentence", "full"}:
+    raise ValueError("RIN_TTS_CHUNK_MODE must be grouped, sentence, or full")
+TTS_FIRST_SENTENCE_MIN_CHARS = int(_env("RIN_TTS_FIRST_SENTENCE_MIN_CHARS", default="120"))
 # After the first clip, keep merging sentences under this length. 0 disables.
-TTS_SENTENCE_MIN_CHARS = int(_env("RIN_TTS_SENTENCE_MIN_CHARS", default="72"))
+TTS_SENTENCE_MIN_CHARS = int(_env("RIN_TTS_SENTENCE_MIN_CHARS", default="280"))
 
 # Pause left after Azure's padding is trimmed. Natural speech is ~80-150 ms;
 # 250 ms plus any leftover synth delay sounded like Rin was hesitating.
@@ -631,17 +683,3 @@ SCREEN_GAME_CAPTURE_MIN_SEC = float(_env("RIN_SCREEN_GAME_CAPTURE_MIN_SEC", defa
 
 # Cloud vision model name (used when backend is "openai", e.g. during game mode)
 SCREEN_VISION_MODEL_CLOUD = _env("RIN_SCREEN_VISION_MODEL_CLOUD", default="").strip() or VISION_MODEL
-
-# =========================
-# RVC (Retrieval-based Voice Conversion)
-# =========================
-RVC_ENABLED = _env("RIN_RVC_ENABLED", default="0").strip().lower() in {"1", "true", "yes"}
-RVC_MODEL_PATH = _env("RIN_RVC_MODEL_PATH", default="").strip()
-RVC_INDEX_PATH = _env("RIN_RVC_INDEX_PATH", default="").strip()
-RVC_F0_METHOD = _env("RIN_RVC_F0_METHOD", default="rmvpe").strip()
-RVC_DEVICE = _env("RIN_RVC_DEVICE", default="cpu").strip()
-RVC_F0_UP_KEY = int(_env("RIN_RVC_F0_UP_KEY", default="0"))
-RVC_FILTER_RADIUS = int(_env("RIN_RVC_FILTER_RADIUS", default="3"))
-RVC_RESAMPLE_SR = int(_env("RIN_RVC_RESAMPLE_SR", default="0"))
-RVC_RMS_MIX_RATE = float(_env("RIN_RVC_RMS_MIX_RATE", default="0.25"))
-RVC_PROTECT = float(_env("RIN_RVC_PROTECT", default="0.33"))

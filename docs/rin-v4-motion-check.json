@@ -1,0 +1,130 @@
+{
+  "errors": [],
+  "gaits": {
+    "idle": {
+      "samples": 599,
+      "max_joint_step_m": 0.00033787168425659746,
+      "body_quaternion_max_step": {
+        "Hips": 6.810568540043455e-05,
+        "Chest": 6.150696976668082e-05,
+        "Head": 0.0001554761152838363,
+        "UpperArmL": 6.153502632580381e-05,
+        "UpperArmR": 6.147540106965943e-05
+      },
+      "ribcage_depth_range": 0.01999983777792469,
+      "finger_angle_range_rad": 0.07251399071959329,
+      "max_real_finger_skin_travel_m": 0.00737889670169368,
+      "contact_height_range_m": 0.008797637269226975,
+      "secondary_angle_max": 0.01033575400369966
+    },
+    "walk": {
+      "samples": 599,
+      "max_joint_step_m": 0.08404675193333533,
+      "body_quaternion_max_step": {
+        "Hips": 0.004214455269444637,
+        "Chest": 0.0017711637339175403,
+        "Head": 0.004220792648146645,
+        "UpperArmL": 0.022689116804298554,
+        "UpperArmR": 0.02269458022577727
+      },
+      "ribcage_depth_range": 0.01999983777792469,
+      "finger_angle_range_rad": 0.06627061037296744,
+      "max_real_finger_skin_travel_m": 0.007070144990900168,
+      "contact_height_range_m": 0.013346925110654275,
+      "secondary_angle_max": 0.02123887695061945,
+      "stance_ankle_drift_rms_px_per_second": 0.00020221968285720875,
+      "stance_samples": 584
+    },
+    "run": {
+      "samples": 599,
+      "max_joint_step_m": 0.10761451793238996,
+      "body_quaternion_max_step": {
+        "Hips": 0.006531049544889291,
+        "Chest": 0.0025950354471143333,
+        "Head": 0.00550957755194527,
+        "UpperArmL": 0.0410917098180808,
+        "UpperArmR": 0.04109987962880221
+      },
+      "ribcage_depth_range": 0.01999983777792469,
+      "finger_angle_range_rad": 0.01987491815196621,
+      "max_real_finger_skin_travel_m": 0.0030546835533075234,
+      "contact_height_range_m": 0.07672425253588866,
+      "secondary_angle_max": 0.03581700320809933,
+      "stance_ankle_drift_rms_px_per_second": 0.0004635829024111965,
+      "stance_samples": 296
+    }
+  },
+  "model": {
+    "model": "Rin Full Quality v4",
+    "asset": "../blender/production-v4/rin-full-quality-v4.glb",
+    "triangles": 1269332,
+    "jointCount": 56,
+    "parts": [
+      "Rin_Body_v4",
+      "Rin_Face_v4",
+      "Rin_Hair_v4",
+      "Rin_Jacket_v4"
+    ]
+  },
+  "transition_samples": 1080,
+  "largest_transition_joint_step_m": 0.1426446390246661,
+  "largest_transition_steps": [
+    [
+      0.1426446390246661,
+      "sit",
+      "sit",
+      17,
+      2
+    ],
+    [
+      0.14205801802989235,
+      "sit",
+      "sit",
+      16,
+      2
+    ],
+    [
+      0.1377387020112156,
+      "sit",
+      "sit",
+      18,
+      2
+    ],
+    [
+      0.136334607517249,
+      "sit",
+      "sit",
+      15,
+      2
+    ],
+    [
+      0.12733064071255182,
+      "sit",
+      "sit",
+      19,
+      2
+    ],
+    [
+      0.12611866687940257,
+      "sit",
+      "sit",
+      14,
+      2
+    ],
+    [
+      0.11593699134277236,
+      "fall",
+      "fall",
+      5,
+      3
+    ],
+    [
+      0.11236996819006845,
+      "sit",
+      "sit",
+      13,
+      2
+    ]
+  ],
+  "ok": true
+}

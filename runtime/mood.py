@@ -7,8 +7,7 @@ an internal emotional state independent of just mirroring the user.
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass, field
-from typing import Optional
+from dataclasses import dataclass
 
 from runtime.conversation_manager import EmotionalTone
 
@@ -56,6 +55,8 @@ class MoodState:
         elif self.energy < _NEUTRAL_ENERGY:
             self.energy = min(_NEUTRAL_ENERGY, self.energy + decay)
         self.last_updated = now
+        if self.valence == _NEUTRAL_VALENCE and self.energy == _NEUTRAL_ENERGY:
+            self.last_reason = ""
 
     def update_from_interaction(self, tone: EmotionalTone, *, was_fun: bool = False) -> None:
         """Shift mood based on the emotional tone of an interaction."""
@@ -106,13 +107,15 @@ class MoodState:
 
     def get_mood_instruction(self) -> str:
         """Return an LLM prompt hint for the current mood."""
+        self.decay()
         label = self.get_mood_label()
         if label == "neutral":
             return ""
         because = f", because {self.last_reason}" if self.last_reason else ""
         return (
             f"(Rin's current mood: {label}{because}. "
-            "Let this subtly influence your tone — don't announce it.)"
+            "Let this subtly influence your tone — don't announce it. "
+            "The user's current needs take priority; never aim irritation at them.)"
         )
 
     def to_dict(self) -> dict:

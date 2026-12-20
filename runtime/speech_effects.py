@@ -5,7 +5,7 @@ make Rin sound less like a perfect AI and more like a real person.  Effects are
 disabled by default and can be toggled via RIN_ENABLE_SPEECH_EFFECTS.
 
 Design principles:
-- Fillers are only prepended to sentences where they fit grammatically.
+- Optional fillers belong only at the start of a response, never between chunks.
 - A skip-pattern prevents double-stacking (e.g. "oh, oh that's cool").
 - Probabilities are mood/tone aware: higher energy = more fillers, serious/sad = none.
 - Self-interruptions are NOT applied (random mid-sentence edits sound robotic).
@@ -14,11 +14,6 @@ from __future__ import annotations
 
 import random
 import re
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from runtime.mood import MoodState
-    from runtime.conversation_manager import EmotionalTone
 
 
 # --- Filler word pools, grouped by energy level --------------------------
@@ -38,11 +33,25 @@ _FILLERS_ENERGETIC = [
 
 # Sentence-start patterns where a filler would sound wrong or redundant
 _FILLER_SKIP_STARTS = re.compile(
-    r"^(yes|no|yeah|nah|nope|sure|right|okay|oh|ooh|hmm|well|so|hey|hi|hello|"
+    r"^(?:(?:yes|no|yeah|nah|nope|sure|right|okay|ok|alright|oh|ooh|hmm|hm|uh|um|ah|well|so|hey|hi|hello)\b|"
     r"I'm |I am |I don't|I can't|I won't|don't |let me|that's |it's |"
     r"I mean|ACTION:)",
     re.IGNORECASE,
 )
+
+
+def can_add_filler(text: str) -> bool:
+    """Whether a response opener can accept an optional vocal interjection.
+
+    Callers must also check that this is the first spoken chunk. A chunk
+    boundary is not necessarily a sentence boundary (newlines can split one).
+    """
+    text = (text or "").lstrip()
+    return bool(
+        len(text) >= 15
+        and not text.startswith(("ACTION:", "(", "```", '"', "'", "“", "‘"))
+        and not _FILLER_SKIP_STARTS.match(text.lstrip(".…—–- "))
+    )
 
 
 def _pick_filler_pool(mood_energy: float) -> list[str]:
@@ -58,18 +67,14 @@ def apply_filler_words(
     probability: float = 0.06,
     mood_energy: float = 0.5,
 ) -> str:
-    """Occasionally prepend a natural filler word to a sentence."""
-    if not text or len(text) < 15:
-        return text
-    if text.startswith("ACTION:") or text.startswith("("):
-        return text
-    if _FILLER_SKIP_STARTS.match(text):
+    """Occasionally prepend a filler to the opening of a complete response."""
+    if not can_add_filler(text):
         return text
     if random.random() < probability:
         pool = _pick_filler_pool(mood_energy)
         filler = random.choice(pool)
-        if text[0].isupper():
-            text = text[0].lower() + text[1:]
+        # Preserve proper nouns, acronyms and "I"; random lowercasing changes
+        # names ("Python") and pronunciation ("NASA").
         return filler + text
     return text
 
@@ -80,8 +85,9 @@ def apply_speech_effects(
     mood_energy: float = 0.5,
     mood_valence: float = 0.0,
     tone_name: str = "NEUTRAL",
+    allow_filler: bool = True,
 ) -> str:
-    """Apply speech effects based on mood and emotional context."""
+    """Apply optional opening effects; continuation chunks disable fillers."""
     if not text or text.startswith("ACTION:"):
         return text
 
@@ -91,7 +97,7 @@ def apply_speech_effects(
         base_filler = 0.12
     elif tone_name in {"CURIOUS"}:
         base_filler = 0.08
-    elif tone_name in {"SERIOUS", "SAD"}:
+    elif tone_name in {"SERIOUS", "SAD", "FRUSTRATED"}:
         base_filler = 0.0
 
     if mood_energy > 0.7:
@@ -99,7 +105,8 @@ def apply_speech_effects(
     elif mood_energy < 0.3:
         base_filler *= 0.6
 
-    text = apply_filler_words(text, probability=base_filler, mood_energy=mood_energy)
+    if allow_filler:
+        text = apply_filler_words(text, probability=base_filler, mood_energy=mood_energy)
     text = strip_emojis(text)
 
     return text
@@ -153,12 +160,27 @@ _MARKDOWN_RULES = (
     (re.compile(r"^\s*-{3,}\s*$", re.MULTILINE), ""),          # horizontal rules
 )
 
+_CODE_SPAN_RE = re.compile(r"```(?:[\w+-]+[ \t]*\n)?(.*?)```|`([^`\n]+)`", re.DOTALL)
+
 
 def clean_for_speech(text: str) -> str:
-    """Strip emojis and Markdown so TTS doesn't read symbols aloud."""
+    """Strip presentation markup while preserving literal code and identifiers."""
     if not text:
         return text
-    cleaned = strip_emojis(text)
+    # Markdown rules must not turn __init__ into init or Python's ** into
+    # nothing when the user explicitly asks to hear a command/code example.
+    code_spans: list[str] = []
+    marker = "\x00RIN_CODE_"
+    while marker in text:
+        marker += "_"
+
+    def protect_code(match: re.Match) -> str:
+        code_spans.append(match.group(1) if match.group(1) is not None else match.group(2))
+        return f"{marker}{len(code_spans) - 1}\x00"
+
+    cleaned = _CODE_SPAN_RE.sub(protect_code, text)
     for pattern, repl in _MARKDOWN_RULES:
         cleaned = pattern.sub(repl, cleaned)
-    return re.sub(r"[ \t]{2,}", " ", cleaned).strip()
+    for index, code in enumerate(code_spans):
+        cleaned = cleaned.replace(f"{marker}{index}\x00", code)
+    return re.sub(r"[ \t]{2,}", " ", strip_emojis(cleaned)).strip()

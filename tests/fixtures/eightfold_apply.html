@@ -1,0 +1,231 @@
+<!doctype html>
+<!-- Synthetic application form following the real Eightfold conventions observed on
+     the Lockheed Martin / Northrop Grumman career sites: ids, aria wiring,
+     data-test-ids, conditional questions, option toggling and the success message. -->
+<html><head><meta charset="utf-8"><title>Submit application for Test Engineer</title>
+<style>
+  body { font-family: sans-serif; } ul[role=listbox] { border: 1px solid #888; padding: 0; margin: 0; list-style: none; }
+  li[role=option] { padding: 2px 6px; cursor: pointer; } .hidden { display: none; }
+</style></head>
+<body>
+<code id="pcsx-data" style="display:none">{"domain":"example.com","configs":{"pcsxConfig":{"applyFormConfig":{"disableLoggedOutApply":false}}}}</code>
+<header id="configurable-navbar"><div role="navigation">
+  <a href="/careers/profile">Profile</a>
+  <span id="auth-slot"></span>
+</div></header>
+<div class="modalBox" id="welcome"><h3>Welcome!</h3><button aria-label="Close welcome message" onclick="document.getElementById('welcome').remove()">×</button></div>
+<h1>Application Form</h1>
+<form aria-describedby="hook-form-required-fields-note" id="apply-form" novalidate>
+  <div role="region" aria-labelledby="section-header-resume/cv"><h2 id="section-header-resume/cv">Resume/CV</h2>
+    <label id="Resume_CV_resume_label" for="Resume_CV_resume" class="label required-x"><span>Upload your resume/CV</span></label>
+    <input type="text" role="combobox" id="Resume_CV_resume" aria-labelledby="Resume_CV_resume_label" aria-controls="list-1" aria-expanded="false" aria-required="true" readonly>
+    <ul id="list-1" role="listbox" class="hidden"></ul>
+    <div class="upload-resume-dropzone"><input type="file" id="resume-file" accept=".pdf,.doc,.docx,.txt"></div>
+  </div>
+  <div role="region" aria-labelledby="section-header-1"><h2 id="section-header-1">Contact Information</h2>
+    <label id="Contact_Information_firstname_label" for="Contact_Information_firstname" class="required-x"><span>First Name</span></label>
+    <input id="Contact_Information_firstname" data-test-id="Contact_Information_firstname" aria-required="true" value="Parsed">
+    <label id="Contact_Information_lastname_label" for="Contact_Information_lastname" class="required-x"><span>Last Name</span></label>
+    <input id="Contact_Information_lastname" aria-required="true">
+    <label id="Contact_Information_email_label" for="Contact_Information_email" class="required-x"><span>Email</span></label>
+    <input id="Contact_Information_email" aria-required="true">
+    <label for="Contact_Information_phone-country-code-picker">Country code</label>
+    <input type="text" role="combobox" id="Contact_Information_phone-country-code-picker" aria-label="Country code picker" aria-controls="list-3" aria-expanded="false" aria-required="true" value="">
+    <ul id="list-3" role="listbox" class="hidden" data-searchable="1"></ul>
+    <label for="Contact_Information_phone">Phone number</label>
+    <input type="tel" id="Contact_Information_phone" aria-required="true">
+  </div>
+  <div role="region" aria-labelledby="section-header-2"><h2 id="section-header-2">Application Questions</h2>
+    <label for="Application_Questions_q_preferredName">Preferred Name</label>
+    <input id="Application_Questions_q_preferredName" aria-required="false">
+    <div id="questions"></div>
+    <p>For Example Corp to ensure compliance with U.S. export control laws and regulations, please respond to the question posed below. U.S. persons include U.S. citizens, U.S. nationals, lawful permanent residents, asylees and refugees.</p>
+    <h3>STATEMENT OF AGREEMENT</h3>
+    <div class="instruction-x">I certify all of the information and the resume I have provided are complete and accurate. I acknowledge falsification, misrepresentation, or omission may be grounds to refuse employment.</div>
+    <div id="agreement"></div>
+    <label id="Application_Questions_q_disclaimerAcknowledge_label" for="Application_Questions_q_disclaimerAcknowledge" class="required-x"><span>Please sign by typing your full legal name</span></label>
+    <input id="Application_Questions_q_disclaimerAcknowledge" aria-required="true" aria-describedby="Application_Questions_q_disclaimerAcknowledge_error">
+    <div id="Application_Questions_q_disclaimerAcknowledge_error"></div>
+    <label id="save-label"><input type="checkbox" id="og4rdbx" aria-labelledby="save-label">Save my answers for future applications</label>
+  </div>
+  <textarea name="g-recaptcha-response" class="g-recaptcha-response" style="display:none"></textarea>
+  <button type="button" data-test-id="cancelApplicationButton">Cancel</button>
+  <button type="submit" data-test-id="submitApplicationButton">Submit application</button>
+</form>
+<div id="after"></div>
+<script>
+const params = new URLSearchParams(location.search);
+const mode = params.get('mode') || '';
+// Sign-in state: the real site shows an account menu button when signed in.
+document.getElementById('auth-slot').innerHTML = mode === 'signed_out'
+  ? '<a href="/careers/login">Sign in</a>'
+  : '<button id="dropdown-1reference" role="button" aria-haspopup="menu" aria-expanded="false" aria-label="Test Person account">TP</button>';
+if (mode.includes('other_email')) { const email = document.getElementById('Contact_Information_email'); email.value = 'account@example.com'; email.readOnly = true; }
+else if (mode !== 'signed_out') { const email = document.getElementById('Contact_Information_email'); email.value = 'person@example.com'; email.readOnly = true; }
+
+let seq = 10;
+const selections = {};
+function combo(container, key, label, options, required, onchange) {
+  const n = ++seq;
+  const wrap = document.createElement('div');
+  wrap.dataset.q = key;
+  wrap.innerHTML = `<label id="Application_Questions_q_${key}_label" class="${required ? 'required-x' : ''}"><span>${label}</span></label>
+    <input type="text" role="combobox" id="input-${n}" aria-labelledby="Application_Questions_q_${key}_label" aria-controls="list-${n}" aria-expanded="false" aria-required="${required}" readonly>
+    <ul id="list-${n}" role="listbox" class="hidden"></ul>`;
+  container.appendChild(wrap);
+  wire(wrap.querySelector('input'), wrap.querySelector('ul'), options, value => { selections[key] = value; if (onchange) onchange(value); });
+  return wrap;
+}
+function wire(input, list, options, onchange) {
+  const render = filter => {
+    list.innerHTML = '';
+    options.filter(o => !filter || o.toLowerCase().includes(filter.toLowerCase())).forEach(option => {
+      const li = document.createElement('li');
+      li.setAttribute('role', 'option'); li.textContent = option;
+      li.setAttribute('aria-selected', String(input.dataset.selected === option));
+      li.addEventListener('click', () => {
+        // Like the real site: clicking the selected option again clears it.
+        if (input.dataset.selected === option) { input.dataset.selected = ''; input.value = ''; }
+        else { input.dataset.selected = option; input.value = option; }
+        close(); onchange(input.value);
+      });
+      list.appendChild(li);
+    });
+  };
+  const close = () => { list.classList.add('hidden'); input.setAttribute('aria-expanded', 'false'); };
+  input.addEventListener('click', () => {
+    if (input.getAttribute('aria-expanded') === 'true') { close(); return; }
+    render(''); list.classList.remove('hidden'); input.setAttribute('aria-expanded', 'true');
+  });
+  input.addEventListener('input', () => { if (list.dataset.searchable) render(input.value); });
+  input.addEventListener('keydown', event => { if (event.key === 'Escape') close(); });
+}
+const questions = document.getElementById('questions');
+combo(questions, 'customSourcePrimary', 'How did you hear about this position?', ['Other', 'Job Board/Job Search Site', 'Company Website', 'Referral'], true, value => {
+  document.querySelectorAll('[data-q^="customSourceSecondary"]').forEach(node => node.remove());
+  if (value === 'Company Website') combo(questions, 'customSourceSecondary_q_customSourcePrimary_82200', 'Details', ['Example Corp Career Site'], true);
+  if (value === 'Other') combo(questions, 'customSourceSecondary_q_customSourcePrimary_82198', 'Details', ['Friend', 'News', 'Something else'], true);
+});
+combo(questions, 'cust16yearsage', 'Are you 16 years or older?', ['Yes', 'No'], true);
+combo(questions, 'customPreviousEmployee', 'Have you ever worked for Lockheed Martin - either as a direct employee or as a contractor/vendor that provided services to us?', ['Yes', 'No'], true);
+combo(questions, 'customWorkAuth', 'Are you legally authorized to work in the country of the job for which you are applying?', ['Yes', 'No'], true);
+combo(questions, 'customVisa', 'Will you require sponsorship for an employment Visa?', ['Yes', 'No'], true);
+combo(questions, 'customVisaYes', 'If yes, please indicate Visa status', ['A citizen of the U.S.', 'A U.S. asylee', 'A lawful permanent resident of the U.S. ', 'None of the Above'], true);
+combo(questions, 'customCitizenshipStatus', 'Please indicate if you belong to one of the categories above:', ['Yes', 'No'], true);
+combo(questions, 'customCitizenshipStatus2', 'Please review the question again to confirm your response is correct.', ['Confirming my response to the US Persons question is correct.'], true);
+combo(questions, 'customCOI', 'Including your current position, have you ever served in the U.S. military?', ['Yes', 'No'], true);
+combo(questions, 'customMilitaryBranch_US', 'Military Branch', ['United States Navy', 'United States Army', 'N/A'], true);
+combo(questions, 'customSecurityClearance', 'Security Clearance - Active', ['Confidential', 'Secret', 'Top Secret', 'None of the Above'], true);
+combo(questions, 'customClearanceInactiveHightest', 'Security Clearance - inactive within 2 years', ['Confidential', 'Secret', 'None of the Above'], true);
+combo(questions, 'custGender', 'Sex', ['Male', 'Female', 'I do not wish to self-identify'], true);
+combo(questions, 'veteranStatus', 'Please select your Protected Veteran Status. (A definition of each group is provided above.)', ['I identify as one or more of the Classifications of Protected Veterans listed above', 'I am not a protected Veteran / I prefer not to answer'], true);
+combo(questions, 'prefPronoun', 'Preferred Pronoun', ['He/Him/His', 'She/Her/Hers'], false);
+if (mode.includes('extra')) combo(questions, 'customRelocate', 'Are you willing to relocate for this role?', ['Yes', 'No', 'Maybe'], true);
+if (mode.includes('accommodation')) combo(questions, 'customAccommodation', 'I request a reasonable accommodation during the hiring process for this application.', ['Yes', 'No'], true, value => {
+  // As on Lockheed Martin's form since December 2026: answering this reveals a required box to
+  // type in, whose wording mentions "disability" like the voluntary self-identification dropdown.
+  // (Only the first 80 characters of the real label were recorded; the rest here is a stand-in.)
+  document.querySelectorAll('[data-q="customAccommodationDetails"]').forEach(node => node.remove());
+  if (!value) return;
+  const wrap = document.createElement('div');
+  wrap.dataset.q = 'customAccommodationDetails';
+  wrap.innerHTML = `<label id="Application_Questions_q_customAccommodationDetails_label" for="Application_Questions_q_customAccommodationDetails" class="required-x"><span>Please list the details of your request. If no disability or religious accommodation is needed, please enter N/A.</span></label>
+    <textarea id="Application_Questions_q_customAccommodationDetails" aria-labelledby="Application_Questions_q_customAccommodationDetails_label" aria-required="true"></textarea>`;
+  questions.appendChild(wrap);
+});
+if (mode.includes('prefilled')) { const input = document.querySelector('[data-q="custGender"] input'); input.value = 'Female'; input.dataset.selected = 'Female'; }
+if (mode.includes('checks')) {
+  // Tick-box questions as Northrop Grumman's form builds them: a block labelled by "<id>_legend",
+  // one box per option. A single-option question (terms acceptance) has one box that says "Yes".
+  const block = (id, legend, options, required, group) => {
+    const wrap = document.createElement('div');
+    wrap.id = id; wrap.setAttribute('aria-labelledby', id + '_legend');
+    if (group) wrap.setAttribute('role', 'group');
+    wrap.innerHTML = `<div id="${id}_legend">${legend}</div>` + options.map((option, index) =>
+      `<input type="checkbox" id="${id}-${index}" name="${id}" aria-required="${required}" aria-label="${option}"><label for="${id}-${index}">${option}</label>`).join('');
+    questions.appendChild(wrap);
+  };
+  block('Ethnicity_Race_Definitions_Ethnicity_ID', 'Ethnicity', ['American Indian or Alaska Native (United States of America)',
+    'Asian (United States of America)', 'Black or African American (United States of America)', 'Two or More Races (United States of America)',
+    'White (United States of America)', 'I do not wish to answer. (United States of America)'], true, true);
+  block('My_Information_Q_HAVE_PREFERRED_NAME_US', 'I have a preferred name', ['Yes'], false, false);
+  block('Terms_and_Conditions_Terms_Acceptance', 'I willingly accept the Terms and Conditions for submitting an application with Example Corp.', ['Yes'], true, false);
+}
+combo(document.getElementById('agreement'), 'customUSNDAacknowledgementResponse1', 'I have read and understand and I agree to the above', ['Yes', 'No'], true);
+
+wire(document.getElementById('Contact_Information_phone-country-code-picker'), document.getElementById('list-3'),
+  ['🇦🇩 (+376) Andorra', '🇨🇦 (+1 204) Canada', '🇬🇧 (+44) United Kingdom', '🇺🇸 (+1) United States of America'], () => {});
+const resumeOptions = mode.includes('onfile') ? ['resume.pdf', 'old.pdf'] : ['old.pdf'];
+wire(document.getElementById('Resume_CV_resume'), document.getElementById('list-1'), resumeOptions, () => {});
+document.getElementById('resume-file').addEventListener('change', event => {
+  const input = document.getElementById('Resume_CV_resume');
+  window.__uploaded = event.target.files[0] ? event.target.files[0].name : '';
+  setTimeout(() => { input.value = window.__uploaded; input.dataset.selected = window.__uploaded;
+    document.getElementById('Contact_Information_lastname').value = 'FromResume'; }, 150);
+});
+
+if (mode.includes('autofill')) setTimeout(() => {
+  // What a signed-in account with a resume on file looks like: the site fills most of the form itself.
+  const set = (selector, value) => { const el = document.querySelector(selector); el.value = value; el.dataset.selected = value; };
+  set('#Resume_CV_resume', 'old.pdf');
+  set('#Contact_Information_firstname', 'Ada');
+  set('#Contact_Information_lastname', 'Lovelace');
+  set('#Contact_Information_phone', '(555) 010-0199');
+  set('#Contact_Information_phone-country-code-picker', '🇺🇸 (+1) United States of America');
+  for (const [key, value] of [['customSourcePrimary', 'Referral'], ['cust16yearsage', 'Yes'], ['customWorkAuth', 'Yes'],
+                              ['customVisa', 'No'], ['customCOI', 'No'], ['prefPronoun', 'She/Her/Hers']]) {
+    set('[data-q="' + key + '"] input', value); selections[key] = value;
+  }
+  window.__typed = [];
+  document.querySelectorAll('#apply-form input').forEach(el => el.addEventListener('input', () => window.__typed.push(el.id)));
+}, 350);
+
+document.getElementById('apply-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const missing = [...document.querySelectorAll('#apply-form [aria-required="true"]')].filter(el => !String(el.value || '').trim());
+  document.getElementById('Application_Questions_q_disclaimerAcknowledge_error').textContent = '';
+  if (mode.includes('blocked')) {   // the site's own validation refuses the click
+    document.getElementById('Application_Questions_q_disclaimerAcknowledge_error').textContent = 'Signature does not match your account name';
+    return;
+  }
+  if (mode.includes('inert')) return;   // the button does nothing at all
+  const ticked = id => [...document.querySelectorAll(`#${id} input`)].filter(el => el.checked).map(el => el.getAttribute('aria-label'));
+  if (mode.includes('checks') && (!ticked('Ethnicity_Race_Definitions_Ethnicity_ID').length || !ticked('Terms_and_Conditions_Terms_Acceptance').length)) {
+    document.getElementById('Application_Questions_q_disclaimerAcknowledge_error').textContent = 'Please complete the required fields';
+    return;
+  }
+  if (missing.length) {
+    missing.forEach(el => el.setAttribute('aria-invalid', 'true'));
+    document.getElementById('Application_Questions_q_disclaimerAcknowledge_error').textContent = 'Please complete the required fields';
+    return;
+  }
+  if (mode.includes('twostep') && !window.__page2 && !missing.length) {
+    // Some employers show a further page after the first Submit; nothing is sent until its own Submit.
+    window.__page2 = true;
+    document.querySelectorAll('#apply-form [role="region"]').forEach(node => { node.style.display = 'none'; });
+    const page2 = document.createElement('div');
+    page2.setAttribute('role', 'region'); page2.id = 'page-2';
+    event.target.insertBefore(page2, event.target.querySelector('textarea'));
+    combo(page2, 'page2Gender', 'Gender', ['Female', 'Male', 'Prefer Not to Answer'], true);
+    return;
+  }
+  window.__submitted = Object.assign({}, selections, {
+    first: document.getElementById('Contact_Information_firstname').value, last: document.getElementById('Contact_Information_lastname').value,
+    phone: document.getElementById('Contact_Information_phone').value, country: document.getElementById('Contact_Information_phone-country-code-picker').value,
+    signature: document.getElementById('Application_Questions_q_disclaimerAcknowledge').value, resume: document.getElementById('Resume_CV_resume').value,
+    preferred: document.getElementById('Application_Questions_q_preferredName').value });
+  if (mode.includes('checks')) Object.assign(window.__submitted, {ethnicity: ticked('Ethnicity_Race_Definitions_Ethnicity_ID'),
+    terms: ticked('Terms_and_Conditions_Terms_Acceptance').length === 1, preferredNameBox: ticked('My_Information_Q_HAVE_PREFERRED_NAME_US').length === 1});
+  if (mode.includes('accommodation')) window.__submitted.accommodationDetails = (document.getElementById('Application_Questions_q_customAccommodationDetails') || {}).value;
+  const response = await fetch('/api/application/v2/submit?domain=example.com', {method: 'POST', body: JSON.stringify(window.__submitted)});
+  const body = await response.json();
+  if (body.data && body.data.success && !mode.includes('silent')) {
+    document.getElementById('after').innerHTML = mode.includes('modal')
+      // The confirmation as a dialog with "Continue", as the platform shows it on some sites.
+      ? '<div role="dialog"><h2 id="form-submission-success-message">Thank you for your application, Test!</h2><button data-test-id="modal-submit" onclick="window.__continued = true; this.parentElement.remove()">Continue</button></div>'
+      : '<h2 id="form-submission-success-message">Thank you for your application, Test!</h2>';
+    document.getElementById('apply-form').remove();
+  }
+});
+</script>
+</body></html>

@@ -63,6 +63,7 @@ class OllamaCoordinator:
         # Chat session state: True while a chat/tool Ollama call is in flight
         self._chat_active = threading.Event()
         self._chat_active.set()  # SET = no chat active
+        self._chat_count = 0
 
         # User interaction state: True from the moment the user starts speaking
         # until the response is fully delivered.  Screen awareness defers during
@@ -116,12 +117,12 @@ class OllamaCoordinator:
         to be a monkey-patch over ``user_turn_start``; the explicit hook
         list is much easier to reason about.
         """
+        self._user_interacting = True
         for hook in list(self._turn_start_hooks):
             try:
                 hook()
             except Exception:
                 pass
-        self._user_interacting = True
 
     def register_user_turn_start_hook(self, hook: Callable[[], None]) -> None:
         """Register a callback to fire when ``user_turn_start`` is called.
@@ -174,13 +175,22 @@ class OllamaCoordinator:
             with coordinator.chat_session():
                 reply = call_local(text, prompt, meta)
         """
-        self._chat_active.clear()
-        self.touch()
+        with self._lock:
+            self._chat_count += 1
+            self._chat_active.clear()
+            self._last_activity = time.time()
         try:
             yield
-        finally:
+        except BaseException:
+            self.mark_unloaded()
+            raise
+        else:
             self.touch()
-            self._chat_active.set()
+        finally:
+            with self._lock:
+                self._chat_count -= 1
+                if not self._chat_count:
+                    self._chat_active.set()
 
     def wait_for_chat_done(self, timeout: float = 60.0) -> bool:
         """Block until no chat session is active.  Returns True if cleared."""
@@ -251,6 +261,8 @@ class OllamaCoordinator:
                     if self.idle_seconds < float(idle_unload_seconds):
                         continue
                     if warmup_lock is not None and warmup_lock.locked():
+                        continue
+                    if self.user_interacting or self.chat_active:
                         continue
                     try:
                         unload_model(cfg)

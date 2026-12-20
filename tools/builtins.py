@@ -27,6 +27,7 @@ from config import (
 )
 from tools.permissions import is_path_allowed
 from tools.registry import ToolContext, ToolDefinition, ToolRegistry, ToolSchema
+from tools.video import unwrap_search_redirect
 
 # Heavy / optional deps imported lazily on first use to keep tools/__init__
 # (and therefore main.py / discord_bot.py) startup snappy. See audit LAT-8.
@@ -289,9 +290,9 @@ def build_default_registry() -> ToolRegistry:
             schema=ToolSchema(
                 name="play_music",
                 description=(
-                    "Play a song or audio in the voice channel. "
+                    "Open music in the local browser, or prepare audio for the Discord voice channel. "
                     "Query can be a YouTube URL or a search term like 'lofi hip hop'. "
-                    "Rin will search YouTube, download the audio, and play it."
+                    "For a video use play_video. Browser playback may need the user to press Play."
                 ),
                 args_schema={
                     "type": "object",
@@ -305,6 +306,24 @@ def build_default_registry() -> ToolRegistry:
             ),
             handler=_play_music,
             summarize=_summarize_play_music,
+        )
+    )
+    registry.register(
+        ToolDefinition(
+            schema=ToolSchema(
+                name="play_video",
+                description=(
+                    "Find a YouTube video and open its actual watch page in the local browser. "
+                    "Use a direct video URL from web_search when available, otherwise a search query. "
+                    "On Discord, return a clickable video link instead. Opening does not confirm playback."
+                ),
+                args_schema={"type": "object", "additionalProperties": False,
+                             "properties": {"query": {"type": "string", "minLength": 1, "maxLength": 2000}},
+                             "required": ["query"]},
+                side_effects=True,
+            ),
+            handler=_play_video,
+            summarize=_summarize_play_video,
         )
     )
     # Screen awareness tools
@@ -362,6 +381,26 @@ def build_default_registry() -> ToolRegistry:
     from tools.system_control import register_system_tools
     register_system_tools(registry)
 
+    from tools.filesystem import register_filesystem_tools
+    register_filesystem_tools(registry)
+
+    from tools.productivity import register_productivity_tools
+    from tools.calculator import register_calculator_tool
+    register_productivity_tools(registry)
+    register_calculator_tool(registry)
+    from tools.avatar_control import register_avatar_tools
+    register_avatar_tools(registry)
+    from tools.desktop_button import register_desktop_button
+    register_desktop_button(registry)
+
+    # Awareness of the world and this PC: weather, web pages, vitals, clipboard, windows.
+    from tools.weather import register_weather_tool
+    from tools.web_read import register_web_read_tool
+    from tools.pc import register_pc_tools
+    register_weather_tool(registry)
+    register_web_read_tool(registry)
+    register_pc_tools(registry)
+
     return registry
 
 
@@ -416,7 +455,7 @@ def _parse_duckduckgo_html(raw: str, *, max_results: int) -> List[Dict[str, str]
         re.IGNORECASE | re.DOTALL,
     )
     for match in pattern.finditer(raw):
-        url = html.unescape(match.group(1))
+        url = unwrap_search_redirect(html.unescape(match.group(1)))
         title = _strip_tags(match.group(2))
         title = html.unescape(title)
         snippet = ""
@@ -437,7 +476,7 @@ def _parse_duckduckgo_lite_html(raw: str, *, max_results: int) -> List[Dict[str,
         re.IGNORECASE | re.DOTALL,
     )
     for match in pattern.finditer(raw):
-        url = html.unescape(match.group(1))
+        url = unwrap_search_redirect(html.unescape(match.group(1)))
         title = _strip_tags(match.group(2))
         title = html.unescape(title)
         results.append({"title": title, "url": url})
@@ -724,6 +763,9 @@ def _summarize_analyze_screenshot(data: Dict[str, Any]) -> str:
     return analysis or "analysis complete"
 
 
+_READ_FILE_CEILING_CHARS = 2_000_000
+
+
 def _read_file(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
     raw = (args.get("path") or "").strip()
     if not raw:
@@ -737,10 +779,14 @@ def _read_file(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
         raise ValueError("not_found")
     if path.is_dir():
         raise ValueError("is_directory")
-    max_chars = int(args.get("max_chars") or 2000)
-    max_chars = max(200, min(max_chars, 20_000))
+    requested = args.get("max_chars")
+    max_chars = max(200, min(int(requested or 2000), 20_000))
     size = path.stat().st_size
-    text = path.read_text(encoding="utf-8", errors="ignore")
+    # Never pull an arbitrarily large file into memory.
+    with path.open(encoding="utf-8", errors="ignore") as handle:
+        text = handle.read(_READ_FILE_CEILING_CHARS + 1)
+    clipped = len(text) > _READ_FILE_CEILING_CHARS
+    text = text[:_READ_FILE_CEILING_CHARS]
     find = str(args.get("find") or "").strip()
     if find:
         return {
@@ -750,7 +796,11 @@ def _read_file(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
             "size_bytes": size,
             "find": find,
         }
-    over_limit = size > max_chars
+    over_limit = size > max_chars or clipped
+    if requested:
+        # A limit the caller asked for caps what comes back. The default only
+        # sets over_limit: callers pick the relevant lines out of the full text.
+        text = text[:max_chars]
     return {
         "path": _display_path(path, ctx),
         "content": text,
@@ -932,7 +982,11 @@ def _play_music(args: Dict[str, Any], _ctx: ToolContext) -> Dict[str, Any]:
     query = (args.get("query") or "").strip()
     if not query:
         raise ValueError("query_empty")
-    from tools.music import search_and_download
+    if not _ctx.surface.startswith("discord:"):
+        return _play_video(args, _ctx)
+    from tools.music import audio_download_available, search_and_download
+    if not audio_download_available():
+        raise ValueError("audio_dependencies_unavailable")
     result = search_and_download(query)
     if not result:
         raise ValueError("no_results_or_download_failed")
@@ -944,7 +998,25 @@ def _play_music(args: Dict[str, Any], _ctx: ToolContext) -> Dict[str, Any]:
 
 
 def _summarize_play_music(data: Dict[str, Any]) -> str:
-    return f"playing {data.get('title', 'audio')}"
+    if "path" not in data:
+        return _summarize_play_video(data)
+    return f"Prepared {data.get('title', 'audio')} for voice playback."
+
+
+def _play_video(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
+    from tools.video import resolve_video
+    query = str(args.get("query") or "").strip()
+    info = resolve_video(query, lambda search_args: _web_search(search_args, ctx))
+    if ctx.surface.startswith("discord:"):
+        return {**info, "delivery": "link"}
+    _open_url({"url": info["url"]}, ctx)
+    return {**info, "delivery": "browser"}
+
+
+def _summarize_play_video(data: Dict[str, Any]) -> str:
+    if data.get("delivery") == "link":
+        return f"Here's {data.get('title', 'the video')}: {data.get('url', '')}"
+    return f"Opened {data.get('title', 'the video')} in your browser."
 
 
 # ---------------------------------------------------------------------------

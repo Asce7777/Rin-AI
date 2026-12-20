@@ -1,0 +1,9 @@
+{
+  "ok": true,
+  "frames": 1200,
+  "packet_rate_hz": "20–30",
+  "render_rate_hz": 60,
+  "cadence_variation_percent": 0.3152312298850717,
+  "mean_phase_step": 0.0223674881415365,
+  "expected_phase_step": 0.022367488509740435
+}

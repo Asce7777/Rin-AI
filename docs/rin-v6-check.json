@@ -1,0 +1,120 @@
+{
+  "sha256": "c3344d2a2f3b185df575a1a0459a03820f34f72476e24de7b611f71043c1ca0b",
+  "bytes": 112316708,
+  "errors": [],
+  "max_position_uv_error": 0.0,
+  "max_missing_source_vertex_error": 0.0,
+  "triangles": 1269332,
+  "materials": {
+    "Rin_Body_v6": {
+      "colour_identical_to_v5": true,
+      "normal_identical_to_v5": true,
+      "orm_size": [
+        4096,
+        4096
+      ],
+      "roughness_p02_p98": [
+        0.388,
+        0.886
+      ],
+      "metallic_share": 0.017,
+      "extensions": [
+        "KHR_materials_emissive_strength"
+      ],
+      "emissive": true,
+      "occlusion_declared": true,
+      "occlusion_p02_p98": [
+        0.42,
+        1.0
+      ]
+    },
+    "Rin_Jacket_v6": {
+      "colour_identical_to_v5": true,
+      "normal_identical_to_v5": true,
+      "orm_size": [
+        4096,
+        4096
+      ],
+      "roughness_p02_p98": [
+        0.388,
+        0.886
+      ],
+      "metallic_share": 0.017,
+      "extensions": [
+        "KHR_materials_sheen"
+      ],
+      "emissive": false,
+      "occlusion_declared": true,
+      "occlusion_p02_p98": [
+        0.42,
+        1.0
+      ]
+    },
+    "Rin_Hair_v6": {
+      "colour_identical_to_v5": true,
+      "normal_identical_to_v5": true,
+      "orm_size": [
+        4096,
+        4096
+      ],
+      "roughness_p02_p98": [
+        0.388,
+        0.886
+      ],
+      "metallic_share": 0.017,
+      "extensions": [],
+      "emissive": false,
+      "occlusion_declared": true,
+      "occlusion_p02_p98": [
+        0.42,
+        1.0
+      ]
+    }
+  },
+  "joints": 67,
+  "new_joint_vertices": {
+    "JacketHem.Back": 9622,
+    "JacketCollar.R": 10028,
+    "JacketCollar.L": 9917
+  },
+  "animations": [
+    "Idle",
+    "LookAround",
+    "Rin_Hand_Demo",
+    "Rin_Idle",
+    "Rin_Run",
+    "Rin_Walk",
+    "Rin_Wave",
+    "WalkInPlace",
+    "Wave"
+  ],
+  "morph_targets": [
+    "BlinkLeft",
+    "BlinkRight",
+    "BrowRaise",
+    "Concern",
+    "JawOpen",
+    "Smile"
+  ],
+  "companion": {
+    "sha256": "6480d0707ce1e9439b4e18104c38a63ae8fefc7ccbe922aca755ee6363b1d5f2",
+    "bytes": 747760,
+    "triangles": 40768,
+    "parts": [
+      "Companion",
+      "Companion_Eye",
+      "Companion_Frame",
+      "Companion_Shell"
+    ],
+    "materials": [
+      "Companion_Amber",
+      "Companion_Brass",
+      "Companion_DarkMetal",
+      "Companion_Glass",
+      "Companion_Ivory",
+      "Companion_Lens",
+      "Companion_TealLine"
+    ]
+  },
+  "ok": true
+}

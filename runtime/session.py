@@ -1,16 +1,19 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
 import sqlite3
 import threading
 import re
 import time
 from typing import Dict, List, Optional, Tuple
+from config import SESSION_HISTORY_PAIRS
 
 # =========================
 # Session history (RAM, mirrored to SQLite) - per user
 # =========================
 _session_history: Dict[str, List[Tuple[str, str]]] = {}
+# Summary jobs may run long after a private turn. Keep their source history
+# separate so a later public turn cannot persist private conversation text.
+_session_persistable_history: Dict[str, List[Tuple[str, str]]] = {}
 _session_history_lock = threading.RLock()
 
 _SESSION_TURNS_SQL = """
@@ -23,8 +26,8 @@ CREATE TABLE IF NOT EXISTS session_turns (
 );
 CREATE INDEX IF NOT EXISTS idx_session_turns_user ON session_turns(user_id, id);
 """
-_RESUME_MAX_LINES = 24
-_KEEP_ROWS_PER_USER = 200
+_RESUME_MAX_LINES = SESSION_HISTORY_PAIRS * 2
+_KEEP_ROWS_PER_USER = max(200, _RESUME_MAX_LINES)
 
 _persist_lock = threading.Lock()
 _persist_conn: Optional[sqlite3.Connection] = None
@@ -96,7 +99,10 @@ def _ensure_loaded(key: str) -> None:
         return
     if rows:
         restored = [(str(role), str(text)) for role, text in reversed(rows)]
+        if key not in _session_history:
+            _session_persistable_history[key] = []
         _session_history[key] = restored + _session_history.get(key, [])
+        _session_persistable_history[key] = restored + _session_persistable_history.get(key, [])
 
 
 def _persist_turn(key: str, user_text: str, assistant_text: str) -> None:
@@ -125,7 +131,7 @@ def add_turn_to_history(
     user_text: str,
     assistant_text: str,
     *,
-    max_pairs: int = 12,
+    max_pairs: Optional[int] = None,
     persist: bool = True,
 ) -> None:
     key = _user_key(user_id)
@@ -137,9 +143,15 @@ def add_turn_to_history(
         history.append(("USER", user_text))
         history.append(("ASSISTANT", assistant_text))
 
-        max_lines = max_pairs * 2
+        max_lines = (SESSION_HISTORY_PAIRS if max_pairs is None else max_pairs) * 2
         if max_lines > 0 and len(history) > max_lines:
+            _dropped_pairs[key] = _dropped_pairs.get(key, 0) + (len(history) - max_lines) // 2
             del history[:-max_lines]
+        if persist:
+            safe_history = _session_persistable_history.setdefault(key, [])
+            safe_history.extend((("USER", user_text), ("ASSISTANT", assistant_text)))
+            if max_lines > 0 and len(safe_history) > max_lines:
+                del safe_history[:-max_lines]
     if persist:
         _persist_turn(key, user_text, assistant_text)
 
@@ -166,14 +178,43 @@ def get_recent_turns(user_id: str, max_pairs: int = 8) -> List[Tuple[str, str]]:
     return pairs[-max_pairs:] if max_pairs > 0 else pairs
 
 
-def render_history_block(user_id: str, max_lines: int = 48) -> str:
+# Pairs trimmed off the front of each user's history so far: the position of the oldest
+# stored pair in the whole conversation.
+_dropped_pairs: Dict[str, int] = {}
+
+
+def get_prompt_turns(user_id: str, max_pairs: int, *, step: Optional[int] = None) -> List[Tuple[str, str]]:
+    """The recent turns to put in the model's prompt, at most ``max_pairs``.
+
+    Unlike ``get_recent_turns`` the first turn shown only moves forward every
+    ``step`` turns (a quarter of the window by default). A window that slides by
+    one each turn changes the start of the prompt each turn, so the model server
+    cannot reuse what it has already read and re-reads the entire history before
+    every reply; moving in steps keeps the prompt's beginning identical for most
+    turns of a long conversation.
+    """
+    pairs = get_recent_turns(user_id, max_pairs=0)
+    if max_pairs <= 0:
+        return pairs
+    step = max(1, max_pairs // 4) if step is None else max(1, step)
+    with _session_history_lock:
+        dropped = _dropped_pairs.get(_user_key(user_id), 0)
+    total = dropped + len(pairs)
+    overflow = max(0, total - max_pairs)
+    start = -(-overflow // step) * step                 # rounded up to a whole step
+    return pairs[max(0, start - dropped):]
+
+
+def render_history_block(user_id: str, max_lines: int = 48, *, include_private: bool = True) -> str:
+    """Render live context, or only persistable turns for background summaries."""
     key = _user_key(user_id)
     with _session_history_lock:
         _ensure_loaded(key)
-        history = _session_history.get(key, [])
+        histories = _session_history if include_private else _session_persistable_history
+        history = histories.get(key, [])
         if not history:
             return ""
-        recent = history[-max_lines:] if max_lines > 0 else history
+        recent = history[-max_lines:] if max_lines > 0 else list(history)
     lines = ["RECENT CONVERSATION (authoritative, most recent last):"]
     for role, txt in recent:
         if txt:
@@ -184,17 +225,15 @@ def render_history_block(user_id: str, max_lines: int = 48) -> str:
 def clear_session_ram_history(user_id: str, keep_last_lines: int = 0) -> None:
     key = _user_key(user_id)
     with _session_history_lock:
-        history = _session_history.get(key, [])
-        if keep_last_lines > 0:
-            _session_history[key] = history[-keep_last_lines:]
-        else:
-            _session_history[key] = []
+        for histories in (_session_history, _session_persistable_history):
+            history = histories.get(key, [])
+            histories[key] = history[-keep_last_lines:] if keep_last_lines > 0 else []
+        _dropped_pairs.pop(key, None)
 
 
 # =========================
 # Session summary (RAM)
 # =========================
-SESSION_SUMMARY_ENABLED = True
 from config import SESSION_SUMMARY_MAX_CHARS
 
 _session_summary_lock = threading.RLock()
@@ -253,7 +292,8 @@ def _strip_role_artifacts(s: str, *, user_label: str, assistant_label: str) -> s
             cleaned = re.sub(rf"\b{re.escape(user_label.lower())}\b", user_label, cleaned)
         cleaned = re.sub(r"\s+'s\b", "'s", cleaned)
         cleaned = re.sub(r"\s+([.,!?;:])", r"\1", cleaned)
-        cleaned = re.sub(r"\s+", " ", cleaned).strip()
+        # Collapse horizontal spacing without destroying the bullet structure.
+        cleaned = "\n".join(re.sub(r"[^\S\n]+", " ", line).strip() for line in cleaned.splitlines())
     return cleaned.strip()
 
 
@@ -368,7 +408,7 @@ def update_session_summary(
                 )
         except Exception:
             pass
-    return cleaned
+    return _clip(cleaned, SESSION_SUMMARY_MAX_CHARS)
 
 
 def get_session_summary(user_id: str) -> str:

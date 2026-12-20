@@ -19,6 +19,7 @@ import re
 from typing import Any, Dict, List
 
 from contracts import ActionRequest, NLUResult
+from nlu.timers import parse_timer_seconds
 
 
 # ---------------------------------------------------------------------------
@@ -131,19 +132,28 @@ def memory_trigger_should_run(user_text: str) -> bool:
 # Matching the words anywhere shut Rin down on "I'm gonna rage quit this game",
 # "where's the exit?", "I didn't sleep well" and "thanks Rin, what time is it?".
 _CLAUSE_SPLIT_RE = re.compile(r"[.!?;\n]+")
+_COMMAND_QUOTE_RE = re.compile(r'"[^"\n]*"|“[^”\n]*”|`[^`\n]*`|(?<!\w)\x27[^\x27\n]*\x27(?!\w)')
 _CLAUSE_LEAD_RE = re.compile(r"^(?:(?:hey|hi|yo|ok|okay|alright|so|and|now|well|um+|uh+|rin)\s+)+")
+_CONTROL_PREFIX = (
+    r"(?:i\s+think\s+)?(?:(?:just\s+)?right\s+now\s+)?"
+    r"(?:please\s+)?(?:(?:can|could|would)\s+you\s+(?:please\s+)?|you\s+can\s+|"
+    r"i\s+(?:need|want)\s+you\s+to\s+(?:please\s+)?|"
+    r"i(?:'d|\s+would)\s+like\s+(?:for\s+)?you\s+to\s+(?:please\s+)?)?"
+)
 
 _RE_EXIT_CLAUSE = re.compile(
-    r"^(?:please\s+)?(?:(?:can|could|would)\s+you\s+(?:please\s+)?|you\s+can\s+)?"
+    r"^" + _CONTROL_PREFIX +
+    r"(?:do\s+(?:the\s+)?)?"
     r"(?:quit|exit|shut\s*down|power\s+off|stop\s+listening|stop\s+rin)"
-    r"(?:\s+(?:now|please|rin|the\s+program|the\s+app|for\s+(?:now|today|the\s+day)))*$"
+    r"(?:\s+(?:now|please|rin|(?:the\s+)?command|the\s+program|the\s+app|for\s+(?:now|today|the\s+day)))*$"
 )
+_RE_FAREWELL_EXIT = re.compile(r"^(?:good\s*bye|bye)(?:\s+rin)?$")
 _RE_EXIT_STRIP = re.compile(r"\b(quit|exit)\b|\bstop\b.*\b(rin|listening)\b", re.IGNORECASE)
 
 _RE_SLEEP_CLAUSE = re.compile(
-    r"^(?:please\s+)?(?:(?:can|could|would)\s+you\s+(?:please\s+)?|you\s+can\s+|time\s+to\s+)?"
+    r"^" + _CONTROL_PREFIX + r"(?:time\s+to\s+)?"
     r"(?:go\s+(?:to\s+)?sleep|go\s+idle|sleep(?:\s+mode)?)"
-    r"(?:\s+(?:now|please|rin|for\s+(?:now|a\s+bit|a\s+while)))*$"
+    r"(?:\s+(?:now|then|please|rin|for\s+(?:now|a\s+bit|a\s+while)))*$"
     r"|^(?:thanks?|thank\s+you)\s+rin(?:\s+that'?s\s+(?:all|it))?$"
 )
 _RE_SLEEP_STRIP = re.compile(r"\b(go\s+idle|sleep)\b|\bthanks?\s+rin\b", re.IGNORECASE)
@@ -335,19 +345,38 @@ _QUESTION_WORDS = ("what", "which", "how", "why", "when")
 def _command_clauses(raw: str) -> List[str]:
     """Split an utterance into canonical sentences with leading fillers removed."""
     clauses: List[str] = []
-    for part in _CLAUSE_SPLIT_RE.split(raw or ""):
+    # Quoted command examples are conversation, including punctuation inside
+    # the quote that would otherwise create a standalone command sentence.
+    unquoted = _COMMAND_QUOTE_RE.sub(" quoted text ", raw or "")
+    for part in _CLAUSE_SPLIT_RE.split(unquoted):
         clause = _CLAUSE_LEAD_RE.sub("", canon(part)).strip()
         if clause:
             clauses.append(clause)
     return clauses
 
 
-def _ends_with_command(clauses: List[str], pattern: re.Pattern) -> bool:
-    """True if a clause matches ``pattern`` and only sign-offs follow it."""
+def _lifecycle_command(clauses: List[str]) -> str | None:
+    """Match complete commands, including explicit quit-or-sleep alternatives."""
     for i in range(len(clauses) - 1, -1, -1):
-        if pattern.match(clauses[i]):
-            return all(_RE_SIGN_OFF.match(c) for c in clauses[i + 1:])
-    return False
+        if not all(_RE_SIGN_OFF.fullmatch(c) for c in clauses[i + 1:]):
+            continue
+        # A final explicit request can follow a conversational preamble.
+        # Require the polite command prefix; never match a bare keyword in
+        # a question such as "why did you quit?".
+        clause = re.sub(r"^.*\bbut\s+(?=(?:can|could|would)\s+you\s+)", "", clauses[i])
+        choices = re.split(r"\s+or\s+(?:(?:actually|just)\s+)*", clause)
+        commands = [
+            "EXIT" if _RE_EXIT_CLAUSE.fullmatch(choice) else
+            "SLEEP" if _RE_SLEEP_CLAUSE.fullmatch(choice) else None
+            for choice in choices
+        ]
+        if commands and all(commands):
+            # Either was requested; sleep is the reversible option.
+            return "SLEEP" if "SLEEP" in commands else "EXIT"
+    # An explicit sleep/exit above wins over a following polite farewell.
+    if clauses and _RE_FAREWELL_EXIT.fullmatch(clauses[-1]):
+        return "EXIT"
+    return None
 
 
 def nlu_parse(text: str, *, trace_id: str) -> NLUResult:
@@ -355,10 +384,16 @@ def nlu_parse(text: str, *, trace_id: str) -> NLUResult:
     raw = normalize_text(text)
     s = canon(raw)
     clauses = _command_clauses(raw)
+    lifecycle = _lifecycle_command(clauses)
     dont_forget = bool(_RE_DONT_FORGET.search(s))
 
     actions: List[ActionRequest] = []
     residual = raw
+
+    timer_seconds = parse_timer_seconds(raw)
+    if timer_seconds is not None:
+        actions.append(ActionRequest(type="SET_TIMER", payload={"seconds": timer_seconds}))
+        residual = ""
 
     def strip(pattern: re.Pattern) -> None:
         nonlocal residual
@@ -366,12 +401,12 @@ def nlu_parse(text: str, *, trace_id: str) -> NLUResult:
         residual = _WS_RE.sub(" ", residual).strip()
 
     # ---- EXIT
-    if _ends_with_command(clauses, _RE_EXIT_CLAUSE):
+    if lifecycle == "EXIT":
         actions.append(ActionRequest(type="EXIT", payload={}, confidence=0.95, source="nlu"))
         strip(_RE_EXIT_STRIP)
 
     # ---- SLEEP
-    if _ends_with_command(clauses, _RE_SLEEP_CLAUSE):
+    if lifecycle == "SLEEP":
         actions.append(ActionRequest(type="SLEEP", payload={}, confidence=0.95, source="nlu"))
         strip(_RE_SLEEP_STRIP)
 

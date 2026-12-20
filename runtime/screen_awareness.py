@@ -19,7 +19,7 @@ import time
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, TYPE_CHECKING
+from typing import Callable, Dict, List, Optional
 
 try:
     import mss
@@ -38,12 +38,6 @@ try:
     import win32gui  # type: ignore
 except ImportError:
     win32gui = None  # type: ignore
-
-try:
-    from openai import OpenAI
-except ImportError:
-    OpenAI = None  # type: ignore
-
 
 # ---------------------------------------------------------------------------
 # Data
@@ -233,6 +227,8 @@ def _analyze_local(
     def _cancelled() -> bool:
         return bool((cancel_event and cancel_event.is_set()) or (stop_event and stop_event.is_set()))
 
+    if _cancelled():
+        return ""
     try:
         from brains.bootstrap import vision_ollama_config
         from brains.local_brain import vision_chat, ensure_server_running
@@ -247,7 +243,10 @@ def _analyze_local(
 
         def _run():
             try:
-                result_box["text"] = vision_chat(cfg, image_path, prompt, timeout_s=30.0)
+                result_box["text"] = vision_chat(
+                    cfg, image_path, prompt, timeout_s=30.0,
+                    cancel_event=cancel_event, stop_event=stop_event,
+                )
             except Exception as e:
                 error_box["err"] = e
 
@@ -258,9 +257,12 @@ def _analyze_local(
             if _cancelled():
                 reason = "shutdown" if stop_event and stop_event.is_set() else "user interaction"
                 print(f"[SCREEN] vision call cancelled ({reason})")
+                t.join(timeout=0.15)
                 return ""
             t.join(timeout=0.5)
 
+        if _cancelled():
+            return ""
         if "err" in error_box:
             raise error_box["err"]
         return result_box.get("text", "")
@@ -271,23 +273,24 @@ def _analyze_local(
 
 def _analyze_openai(image_path: str, *, prompt: str, model: str) -> str:
     """Analyze a screenshot using the OpenAI vision API (fallback)."""
-    if OpenAI is None or not os.environ.get("OPENAI_API_KEY"):
+    from brains.openai_brain import is_ready, request_client
+    if not is_ready():
         return ""
     try:
         from brains.local_brain import encode_image_b64
         from config import VISION_MAX_IMAGE_SIDE
         b64 = encode_image_b64(image_path, VISION_MAX_IMAGE_SIDE)
-        client = OpenAI()
-        resp = client.responses.create(
-            model=model or "gpt-4o-mini",
-            input=[{
-                "role": "user",
-                "content": [
-                    {"type": "input_text", "text": prompt},
-                    {"type": "input_image", "image_url": f"data:image/png;base64,{b64}"},
-                ],
-            }],
-        )
+        with request_client(timeout_s=30.0) as client:
+            resp = client.responses.create(
+                model=model or "gpt-4o-mini",
+                input=[{
+                    "role": "user",
+                    "content": [
+                        {"type": "input_text", "text": prompt},
+                        {"type": "input_image", "image_url": f"data:image/png;base64,{b64}"},
+                    ],
+                }],
+            )
         out = getattr(resp, "output_text", None) or ""
         if not out:
             for item in getattr(resp, "output", []) or []:
@@ -428,6 +431,9 @@ def screen_awareness_loop(
 
         # In game mode with cloud backend, skip coordinator deferral since
         # we won't be using the local GPU.
+        # Clear the previous cycle's signal before checking activity. Clearing
+        # it after capture would erase a user turn that began during capture.
+        _vision_cancel.clear()
         if _backend == "local" and ollama_coordinator is not None and ollama_coordinator.should_screen_defer():
             now_log = time.time()
             if now_log - last_defer_log >= DEFER_LOG_PERIOD:
@@ -452,7 +458,13 @@ def screen_awareness_loop(
         if _looks_like_game(context.window_title or context.current_app):
             prompt = _GAME_PROMPT
 
-        _vision_cancel.clear()
+        if stop_event.is_set():
+            break
+        if _backend == "local" and (
+            _vision_cancel.is_set()
+            or ollama_coordinator is not None and ollama_coordinator.should_screen_defer()
+        ):
+            continue
 
         _model = vision_model_cloud if _backend == "openai" else vision_model
         analysis = _analyze_screenshot(
@@ -462,7 +474,7 @@ def screen_awareness_loop(
         )
         if stop_event.is_set():
             break
-        if ollama_coordinator is not None and _backend == "local":
+        if analysis and ollama_coordinator is not None and _backend == "local":
             ollama_coordinator.touch()
         if analysis:
             context.scene_description = analysis
@@ -470,6 +482,11 @@ def screen_awareness_loop(
             context.confidence = 0.8 if trigger == "window_change" else 0.6
             context.last_hash = new_hash
             _update_error_watch(context, analysis)
+            try:
+                from avatar.runtime import notice_scene
+                notice_scene(analysis, context.current_app)
+            except Exception:
+                pass  # The visual body never blocks or invalidates screen analysis.
             if trigger != "periodic":
                 print(f"[SCREEN] {trigger}: {context.current_app} — {analysis}")
             else:

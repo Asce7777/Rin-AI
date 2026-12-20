@@ -31,12 +31,17 @@ def maybe_capture_moment(
     user_text: str,
     reply_text: str,
     tone_name: Optional[str],
+    allow_persistence: bool = True,
 ) -> bool:
     """Store this exchange as a ``moment`` memory if it qualifies. Best-effort."""
+    if not allow_persistence:
+        return False
     user_text = (user_text or "").strip()
     reply_text = (reply_text or "").strip()
     if not user_id or len(user_text) < 8 or not reply_text:
         return False
+    # Dark humor can coexist with sadness or frustration. A tone keyword
+    # alone must not veto a shared joke; keep the original tone as context.
     funny = bool(_LAUGH_RE.search(user_text))
     if (tone_name or "").upper() not in _FUN_TONES and not funny:
         return False

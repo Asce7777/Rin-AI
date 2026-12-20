@@ -90,6 +90,7 @@ class BackgroundScheduler:
                 work.summary_job = summary_job
             work.turn_ids.add(turn_id)
             work.last_queued_at = now
+            self._cond.notify_all()
         self._ensure_thread()
         self._wake.set()
 
@@ -105,8 +106,13 @@ class BackgroundScheduler:
         Returns how many users were processed.
         """
         done = 0
-        while deadline is None or time.time() < deadline:
+        while deadline is None or time.monotonic() < deadline:
             with self._cond:
+                # Shutdown flushes and the daemon can both reach this method.
+                # Keep one batch in flight, including successive work for the
+                # same user, so summaries and memory writes stay ordered.
+                if self._running:
+                    break
                 t = time.time() if now is None else now
                 uid = next((u for u, w in self._pending.items() if force or self._is_due(w, t)), None)
                 if uid is None:
@@ -123,12 +129,39 @@ class BackgroundScheduler:
         return done
 
     def flush(self, timeout: float = 15.0) -> None:
-        """Run everything queued now (shutdown); waits for an in-flight batch too."""
-        deadline = time.time() + max(0.0, timeout)
-        self.run_ready(force=True, deadline=deadline)
+        """Drain queued work, waiting at most ``timeout`` for slow model calls.
+
+        An in-flight call cannot be cancelled; it may finish in the daemon
+        after the timeout. No additional batch is started by this flush then.
+        """
+        deadline = time.monotonic() + max(0.0, timeout)
         with self._cond:
-            while self._running and time.time() < deadline:
-                self._cond.wait(timeout=max(0.05, deadline - time.time()))
+            if not self._pending and not self._running:
+                return
+        threading.Thread(
+            target=self._flush_until, args=(deadline,),
+            daemon=True, name="background-post-turn-flush",
+        ).start()
+        with self._cond:
+            while self._pending or self._running:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                self._cond.wait(timeout=remaining)
+
+    def _flush_until(self, deadline: float) -> None:
+        while time.monotonic() < deadline:
+            self.run_ready(force=True, deadline=deadline)
+            with self._cond:
+                if not self._pending and not self._running:
+                    return
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return
+                # Another worker owns the in-flight batch. It notifies us
+                # when the next queued batch can safely start.
+                if self._running:
+                    self._cond.wait(timeout=remaining)
 
     def _is_due(self, work: _UserWork, now: float) -> bool:
         coord = self._coordinator

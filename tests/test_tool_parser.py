@@ -20,3 +20,11 @@ def test_parse_tool_calls_rejects_large_args():
     calls, cleaned, errors = parse_tool_calls(line)
     assert calls == []
     assert errors
+
+
+def test_protocol_examples_in_fenced_code_are_inert():
+    example = '```text\nACTION:TOOL name=write_file args={"path":"demo.txt","content":"example"}\n```'
+    calls, cleaned, errors = parse_tool_calls(example)
+    assert calls == []
+    assert errors == []
+    assert cleaned == example

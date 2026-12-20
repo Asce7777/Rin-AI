@@ -1,0 +1,19 @@
+{
+  "connected": true,
+  "renderer": "native3d",
+  "model": "Rin Full Quality v4",
+  "model_asset": "../blender/production-v4/rin-full-quality-v4.glb",
+  "source_triangles": 1269332,
+  "host_pid": 26440,
+  "error": null,
+  "desktop": {
+    "receiving": true,
+    "render_fps": 60.0,
+    "hit_mask_ready": true,
+    "visible": true,
+    "animation": "idle",
+    "error": null
+  },
+  "asset_sha256": "2e41f78ca18e8a9e9aa5e1c99b8aa09fc63ab5fb7f29c84eb83153f8410bd31e",
+  "ok": true
+}

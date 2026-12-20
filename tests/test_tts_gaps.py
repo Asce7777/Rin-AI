@@ -30,8 +30,9 @@ class FakeStream:
     instances: list = []
     on_write = None
 
-    def __init__(self, samplerate, channels, dtype):
+    def __init__(self, samplerate, channels, dtype, device=None):
         self.samplerate, self.channels = samplerate, channels
+        self.device = device
         self.frames = 0
         self.events = []
         FakeStream.instances.append(self)
@@ -90,6 +91,18 @@ def test_reply_plays_back_to_back_on_one_stream(monkeypatch, tmp_path):
     assert not any((tmp_path / f"s{i}.wav").exists() for i in range(3))
 
 
+def test_playback_routes_audio_to_configured_speaker(monkeypatch):
+    import config
+    monkeypatch.setattr(config, "AUDIO_OUTPUT_DEVICE", "Speakerphone, MME")
+    _fake_device(monkeypatch)
+    player = playback._ClipPlayer()
+    try:
+        player.play(np.zeros((320, 1), dtype=np.float32), SR, None)
+        assert FakeStream.instances[0].device == "Speakerphone, MME"
+    finally:
+        player.finish()
+
+
 def test_barge_in_cuts_playback_and_discards_the_rest(monkeypatch, tmp_path):
     cancel = threading.Event()
     _fake_device(monkeypatch, on_write=cancel.set)
@@ -114,12 +127,84 @@ def test_play_wav_does_not_pad_extra_wait(monkeypatch, tmp_path):
     assert time.perf_counter() - t0 < 0.2  # used to sleep clip length + 0.5 s
 
 
-def test_synthesis_reuses_pooled_synthesizer_and_writes_trimmed_wav(tmp_path):
+def test_cancel_before_first_clip_cleans_popped_and_queued_files(monkeypatch, tmp_path):
+    _fake_device(monkeypatch)
+    cancel = threading.Event()
+    cancel.set()
+    q = queue.Queue()
+    paths = [tmp_path / f"pre_cancel_{i}.wav" for i in range(3)]
+    for path in paths:
+        q.put(_write_wav(path, _padded_clip()))
+    q.put(playback.SENTINEL_DONE)
+    playback.playback_worker(q, cancel)
+    assert not FakeStream.instances
+    assert not any(path.exists() for path in paths)
+    assert q.empty()
+
+
+def test_cancel_sentinel_aborts_buffered_audio_without_external_event(monkeypatch, tmp_path):
+    _fake_device(monkeypatch)
+    q = queue.Queue()
+    q.put(_write_wav(tmp_path / "spoken.wav", _padded_clip()))
+    q.put(playback.SENTINEL_CANCEL)
+    q.put(_write_wav(tmp_path / "discard.wav", _padded_clip()))
+    playback.playback_worker(q, threading.Event())
+    assert FakeStream.instances[0].events == ["start", "abort", "close"]
+    assert not list(tmp_path.glob("*.wav"))
+
+
+def test_each_new_reply_can_be_interrupted_at_a_later_sentence(monkeypatch, tmp_path):
+    for target_sentence in range(3):
+        cancel = threading.Event()
+        written = []
+
+        def on_write():
+            written.append(1)
+            if len(written) == target_sentence + 1:
+                cancel.set()
+
+        _fake_device(monkeypatch, on_write=on_write)
+        # One slice per sentence makes the interruption position deterministic.
+        monkeypatch.setattr(playback, "_load_clip", lambda _path: (np.ones((400, 1), dtype=np.float32), SR))
+        q = queue.Queue()
+        for sentence in range(3):
+            path = tmp_path / f"reply{target_sentence}_{sentence}.wav"
+            path.write_bytes(b"clip")
+            q.put(str(path))
+        q.put(playback.SENTINEL_DONE)
+        playback.playback_worker(q, cancel)
+        assert len(written) == target_sentence + 1
+        assert FakeStream.instances[0].events == ["start", "abort", "close"]
+        assert not list(tmp_path.glob("*.wav"))
+        assert not playback.playback_meter.active
+
+
+def test_meter_remains_active_while_final_output_buffer_drains(monkeypatch, tmp_path):
+    _fake_device(monkeypatch)
+    original_stop = FakeStream.stop
+
+    def stop(self):
+        assert playback.playback_meter.active
+        original_stop(self)
+
+    monkeypatch.setattr(FakeStream, "stop", stop)
+    q = queue.Queue()
+    q.put(_write_wav(tmp_path / "last.wav", _padded_clip()))
+    q.put(playback.SENTINEL_DONE)
+    playback.playback_worker(q, threading.Event())
+    assert not playback.playback_meter.active
+
+
+def test_synthesis_reuses_pooled_synthesizer_and_writes_trimmed_wav(tmp_path, monkeypatch):
     import azure.cognitiveservices.speech as speechsdk
 
     buf = io.BytesIO()
     sf.write(buf, _padded_clip(tail_s=1.0), SR, format="WAV", subtype="PCM_16")
     done = SimpleNamespace(reason=speechsdk.ResultReason.SynthesizingAudioCompleted, audio_data=buf.getvalue())
+    from audio import ssml
+    def unexpected_jitter(_params):
+        raise AssertionError("Independent chunks must not randomize the voice")
+    monkeypatch.setattr(ssml, "_apply_jitter", unexpected_jitter)
 
     class FakeSynth:
         def speak_ssml_async(self, ssml):

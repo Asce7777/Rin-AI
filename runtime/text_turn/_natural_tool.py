@@ -17,10 +17,11 @@ branching from NLU action handling.
 """
 from __future__ import annotations
 
+import time
 import re
 from typing import Any, Callable, Dict, List, Optional
 
-from config import TOOLS_CONFIRM_OPEN_URL, TOOLS_LLM_FALLBACK
+from config import MEMORY_ENABLED, TOOLS_CONFIRM_OPEN_URL, TOOLS_LLM_FALLBACK
 from contracts import RuntimeState
 from runtime.file_resolve import resolve_read_path as _resolve_read_path
 from runtime.summarizers import (
@@ -76,9 +77,33 @@ def friendly_tool_error(name: str, error: Optional[str]) -> str:
         "is_directory": "That's a folder, not a file.",
         "restricted": "That one's limited to verified users, so I can't do it for you right now.",
         "expert_unavailable": "I couldn't reach my expert just now, so I'll answer as best I can myself.",
+        "audio_dependencies_unavailable": "Discord audio playback needs yt-dlp and FFmpeg installed on my computer. I can still find a video link for you.",
+        "video_url_not_supported": "I need a YouTube video link or a title I can search for.",
+        "video_not_found": "I couldn't find a matching video. A more specific title or a direct link would help.",
+        "media_query_needed": "Which video or song did you have in mind? A topic, title, or link works.",
+        "no_results_or_download_failed": "I couldn't download that audio for Discord. I can still find a video link for you.",
+        "open_failed": "My browser didn't accept the link, so I couldn't open it.",
+        "home_location_unknown": "I don't know where home is yet. Tell me your city and I'll remember it for next time.",
+        "location_not_found": "I couldn't find that place. Try the city with its state or country.",
+        "weather_service_unreachable": "The weather services aren't answering right now.",
+        "page_unreachable": "That page didn't answer, so I couldn't read it.",
+        "page_not_public": "That address is on this computer or the local network, and I only read public web pages.",
+        "page_not_text": "That link is a file or media, not a page I can read as text.",
+        "page_too_many_redirects": "That link kept redirecting, so I gave up on it.",
+        "window_not_found": "I don't see a window with that name open.",
+        "window_title_required": "Which window? Give me part of its title.",
+        "window_focus_refused": "Windows wouldn't let me bring that window forward.",
+        "clipboard_text_required": "I need the text you want copied.",
+        "pc_control_windows_only": "That control only works on Windows.",
     }
     if err in mapping:
         return mapping[err]
+    if err.startswith("page_error_"):
+        return f"That page refused the request (HTTP {err.rsplit('_', 1)[-1]}), so I couldn't read it."
+    if err.startswith("window_ambiguous"):
+        return "More than one window matches that" + (err[len("window_ambiguous"):] or "") + ". Which one?"
+    if "isn't in the Start Menu" in err or err.startswith("more than one app matches"):
+        return err[0].upper() + err[1:] + "."
     if err.startswith("missing_required"):
         return "I didn't catch enough detail to run that — give me the whole request in one go."
     if err.startswith("invalid_type"):
@@ -208,12 +233,16 @@ def try_natural_tool(
                 print("\n[TOOLS] natural_tool_request")
                 return TurnResult(reply=reply)
             state.pending_tool_call = {
+                "staged_at": time.time(),
                 "name": natural_tool["name"],
                 "args": natural_tool["args"],
                 "raw": natural_tool.get("raw", ""),
                 "voice_score": state.recognized_voice_score,
                 "voice_threshold": state.recognized_voice_threshold,
                 "user_id": state.user_id,
+                "surface": state.reminder_surface,
+                "private": state.turn_private,
+                "audit_private": not MEMORY_ENABLED or not state.memory_write_enabled,
             }
             preview = _format_tool_preview(natural_tool["name"], natural_tool["args"])
             confirm_text = natural_tool.get("confirm_prompt", "Do you want me to proceed?")
@@ -233,12 +262,16 @@ def try_natural_tool(
                 if resolved_path is None and fuzzy:
                     suggestion = fuzzy[0]
                     state.pending_tool_call = {
+                        "staged_at": time.time(),
                         "name": natural_tool["name"],
                         "args": {"path": suggestion},
                         "raw": natural_tool.get("raw", ""),
                         "voice_score": state.recognized_voice_score,
                         "voice_threshold": state.recognized_voice_threshold,
                         "user_id": state.user_id,
+                        "surface": state.reminder_surface,
+                        "private": state.turn_private,
+                        "audit_private": not MEMORY_ENABLED or not state.memory_write_enabled,
                     }
                     reply = f"Did you mean {suggestion}? Please say yes or no."
                     add_turn_to_history(text, reply)
@@ -266,6 +299,8 @@ def try_natural_tool(
                 confirmed=call.confirmed,
                 trace_id=trace_id,
                 user_id=state.user_id,
+                surface=state.reminder_surface,
+                private=state.turn_private or not MEMORY_ENABLED or not state.memory_write_enabled,
             )
             actions_executed.append({
                 "type": "TOOL_CALL",
@@ -290,12 +325,16 @@ def try_natural_tool(
                     summary = summarize_file_contents(path, content)
                     if allow_tools_for_user(state.user_id):
                         state.pending_tool_call = {
+                            "staged_at": time.time(),
                             "name": "read_file_full",
                             "args": {"path": path},
                             "raw": natural_tool.get("raw", ""),
                             "voice_score": state.recognized_voice_score,
                             "voice_threshold": state.recognized_voice_threshold,
                             "user_id": state.user_id,
+                            "surface": state.reminder_surface,
+                            "private": state.turn_private,
+                            "audit_private": not MEMORY_ENABLED or not state.memory_write_enabled,
                         }
                         reply = (
                             f"Summary of {path}:\n{summary}\n\n"
@@ -311,6 +350,7 @@ def try_natural_tool(
                 if isinstance(data, dict):
                     state.last_web_search_results = data.get("results") or []
                     state.last_web_search_query = data.get("query") or ""
+                    state.last_web_search_at = time.time()
                 reply = _summarize_web_results_with_brain(
                     query=state.last_web_search_query or "",
                     results=state.last_web_search_results or [],

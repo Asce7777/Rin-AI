@@ -1,0 +1,1319 @@
+{
+  "model_id": "rin-articulated-v5",
+  "model_sha256": "7748c20353fb3a66927b6e819b3fa36f037f05e14b41a45873e8d5fc201be661",
+  "asset": "assets\\rin\\blender\\production-v5\\rin-articulated-v5.glb",
+  "errors": [],
+  "poses": [
+    {
+      "action": "celebrate",
+      "finite": true,
+      "twists": [
+        {
+          "name": "UpperArmTwist1L",
+          "angle": 0.3155752426000392
+        },
+        {
+          "name": "UpperArmTwist2L",
+          "angle": 0.16830679605335425
+        },
+        {
+          "name": "ForearmTwist1L",
+          "angle": 0.03601527723017849
+        },
+        {
+          "name": "ForearmTwist2L",
+          "angle": 0.07203055446035699
+        },
+        {
+          "name": "UpperArmTwist1R",
+          "angle": -0.25105144335951207
+        },
+        {
+          "name": "UpperArmTwist2R",
+          "angle": -0.1338941031250731
+        },
+        {
+          "name": "ForearmTwist1R",
+          "angle": -0.001181589713470129
+        },
+        {
+          "name": "ForearmTwist2R",
+          "angle": -0.002363179426940258
+        }
+      ],
+      "contact": [
+        0,
+        0.002709799235945533,
+        0
+      ]
+    },
+    {
+      "action": "climb",
+      "finite": true,
+      "twists": [
+        {
+          "name": "UpperArmTwist1L",
+          "angle": 1.079914428682223
+        },
+        {
+          "name": "UpperArmTwist2L",
+          "angle": 0.5759543619638524
+        },
+        {
+          "name": "ForearmTwist1L",
+          "angle": 0.010821844985105309
+        },
+        {
+          "name": "ForearmTwist2L",
+          "angle": 0.021643689970210617
+        },
+        {
+          "name": "UpperArmTwist1R",
+          "angle": -0.8861782382122401
+        },
+        {
+          "name": "UpperArmTwist2R",
+          "angle": -0.4726283937131947
+        },
+        {
+          "name": "ForearmTwist1R",
+          "angle": -0.012067018879393864
+        },
+        {
+          "name": "ForearmTwist2R",
+          "angle": -0.024134037758787728
+        }
+      ],
+      "contact": [
+        0,
+        0.17979145779428343,
+        0
+      ]
+    },
+    {
+      "action": "dance",
+      "finite": true,
+      "twists": [
+        {
+          "name": "UpperArmTwist1L",
+          "angle": -0.07013242356088359
+        },
+        {
+          "name": "UpperArmTwist2L",
+          "angle": -0.03740395923247125
+        },
+        {
+          "name": "ForearmTwist1L",
+          "angle": -0.05753474239648831
+        },
+        {
+          "name": "ForearmTwist2L",
+          "angle": -0.11506948479297661
+        },
+        {
+          "name": "UpperArmTwist1R",
+          "angle": -0.05429558282756358
+        },
+        {
+          "name": "UpperArmTwist2R",
+          "angle": -0.028957644174700578
+        },
+        {
+          "name": "ForearmTwist1R",
+          "angle": 0.059144686119164125
+        },
+        {
+          "name": "ForearmTwist2R",
+          "angle": 0.11828937223832825
+        }
+      ],
+      "contact": [
+        0,
+        -0.00808073386736151,
+        0
+      ]
+    },
+    {
+      "action": "fall",
+      "finite": true,
+      "twists": [
+        {
+          "name": "UpperArmTwist1L",
+          "angle": 0.0531775804712243
+        },
+        {
+          "name": "UpperArmTwist2L",
+          "angle": 0.028361376251319625
+        },
+        {
+          "name": "ForearmTwist1L",
+          "angle": 0.007009634609393352
+        },
+        {
+          "name": "ForearmTwist2L",
+          "angle": 0.014019269218786703
+        },
+        {
+          "name": "UpperArmTwist1R",
+          "angle": -0.05178998985773442
+        },
+        {
+          "name": "UpperArmTwist2R",
+          "angle": -0.027621327924125024
+        },
+        {
+          "name": "ForearmTwist1R",
+          "angle": -0.006915356599144742
+        },
+        {
+          "name": "ForearmTwist2R",
+          "angle": -0.013830713198289483
+        }
+      ],
+      "contact": [
+        0,
+        0.007711834679396783,
+        0
+      ]
+    },
+    {
+      "action": "floor_sit",
+      "finite": true,
+      "twists": [
+        {
+          "name": "UpperArmTwist1L",
+          "angle": 0.07161622176234486
+        },
+        {
+          "name": "UpperArmTwist2L",
+          "angle": 0.038195318273250595
+        },
+        {
+          "name": "ForearmTwist1L",
+          "angle": 0.004531539899773074
+        },
+        {
+          "name": "ForearmTwist2L",
+          "angle": 0.009063079799546148
+        },
+        {
+          "name": "UpperArmTwist1R",
+          "angle": -0.07162064806508972
+        },
+        {
+          "name": "UpperArmTwist2R",
+          "angle": -0.03819767896804785
+        },
+        {
+          "name": "ForearmTwist1R",
+          "angle": -0.004493739414018947
+        },
+        {
+          "name": "ForearmTwist2R",
+          "angle": -0.008987478828037894
+        }
+      ],
+      "contact": [
+        0,
+        0.3199507977519086,
+        0
+      ]
+    },
+    {
+      "action": "held",
+      "finite": true,
+      "twists": [
+        {
+          "name": "UpperArmTwist1L",
+          "angle": 0.028059350633340863
+        },
+        {
+          "name": "UpperArmTwist2L",
+          "angle": 0.014964987004448461
+        },
+        {
+          "name": "ForearmTwist1L",
+          "angle": 0.00022450942353884385
+        },
+        {
+          "name": "ForearmTwist2L",
+          "angle": 0.0004490188470776877
+        },
+        {
+          "name": "UpperArmTwist1R",
+          "angle": -0.027215898851230033
+        },
+        {
+          "name": "UpperArmTwist2R",
+          "angle": -0.01451514605398935
+        },
+        {
+          "name": "ForearmTwist1R",
+          "angle": -0.00019825724744955043
+        },
+        {
+          "name": "ForearmTwist2R",
+          "angle": -0.00039651449489910086
+        }
+      ],
+      "contact": [
+        0,
+        -0.009108167029581393,
+        0
+      ]
+    },
+    {
+      "action": "hop",
+      "finite": true,
+      "twists": [
+        {
+          "name": "UpperArmTwist1L",
+          "angle": -4.80091205902056e-08
+        },
+        {
+          "name": "UpperArmTwist2L",
+          "angle": -2.560486431477632e-08
+        },
+        {
+          "name": "ForearmTwist1L",
+          "angle": 3.0498535769319198e-05
+        },
+        {
+          "name": "ForearmTwist2L",
+          "angle": 6.0997071538638395e-05
+        },
+        {
+          "name": "UpperArmTwist1R",
+          "angle": -3.9943535611480375e-08
+        },
+        {
+          "name": "UpperArmTwist2R",
+          "angle": -2.1303218992789535e-08
+        },
+        {
+          "name": "ForearmTwist1R",
+          "angle": -2.6964993794105454e-05
+        },
+        {
+          "name": "ForearmTwist2R",
+          "angle": -5.392998758821091e-05
+        }
+      ],
+      "contact": [
+        0,
+        0.0037115966543453563,
+        0
+      ]
+    },
+    {
+      "action": "idle",
+      "finite": true,
+      "twists": [
+        {
+          "name": "UpperArmTwist1L",
+          "angle": 0.006528469279432287
+        },
+        {
+          "name": "UpperArmTwist2L",
+          "angle": 0.003481850282363886
+        },
+        {
+          "name": "ForearmTwist1L",
+          "angle": -0.006630953821366355
+        },
+        {
+          "name": "ForearmTwist2L",
+          "angle": -0.01326190764273271
+        },
+        {
+          "name": "UpperArmTwist1R",
+          "angle": -0.01067327089221519
+        },
+        {
+          "name": "UpperArmTwist2R",
+          "angle": -0.005692411142514769
+        },
+        {
+          "name": "ForearmTwist1R",
+          "angle": 0.0009709113855821578
+        },
+        {
+          "name": "ForearmTwist2R",
+          "angle": 0.0019418227711643155
+        }
+      ],
+      "contact": [
+        0,
+        0.004709862636883457,
+        0
+      ]
+    },
+    {
+      "action": "inspect",
+      "finite": true,
+      "twists": [
+        {
+          "name": "UpperArmTwist1L",
+          "angle": 0.11778323916358271
+        },
+        {
+          "name": "UpperArmTwist2L",
+          "angle": 0.06281772755391078
+        },
+        {
+          "name": "ForearmTwist1L",
+          "angle": 0.061166376874354854
+        },
+        {
+          "name": "ForearmTwist2L",
+          "angle": 0.12233275374870971
+        },
+        {
+          "name": "UpperArmTwist1R",
+          "angle": -0.04621925847222065
+        },
+        {
+          "name": "UpperArmTwist2R",
+          "angle": -0.02465027118518435
+        },
+        {
+          "name": "ForearmTwist1R",
+          "angle": -0.004378052775212184
+        },
+        {
+          "name": "ForearmTwist2R",
+          "angle": -0.008756105550424368
+        }
+      ],
+      "contact": [
+        0,
+        1.1512021037970106,
+        0
+      ]
+    },
+    {
+      "action": "land",
+      "finite": true,
+      "twists": [
+        {
+          "name": "UpperArmTwist1L",
+          "angle": 0.042422442155221576
+        },
+        {
+          "name": "UpperArmTwist2L",
+          "angle": 0.02262530248278484
+        },
+        {
+          "name": "ForearmTwist1L",
+          "angle": 0.004369283888702734
+        },
+        {
+          "name": "ForearmTwist2L",
+          "angle": 0.008738567777405467
+        },
+        {
+          "name": "UpperArmTwist1R",
+          "angle": -0.0462195612882593
+        },
+        {
+          "name": "UpperArmTwist2R",
+          "angle": -0.02465043268707163
+        },
+        {
+          "name": "ForearmTwist1R",
+          "angle": -0.004371298693595929
+        },
+        {
+          "name": "ForearmTwist2R",
+          "angle": -0.008742597387191858
+        }
+      ],
+      "contact": [
+        0,
+        1.1483489342481252,
+        0
+      ]
+    },
+    {
+      "action": "lie",
+      "finite": true,
+      "twists": [
+        {
+          "name": "UpperArmTwist1L",
+          "angle": 0.024613336402895487
+        },
+        {
+          "name": "UpperArmTwist2L",
+          "angle": 0.013127112748210927
+        },
+        {
+          "name": "ForearmTwist1L",
+          "angle": -0.0017239575720305008
+        },
+        {
+          "name": "ForearmTwist2L",
+          "angle": -0.0034479151440610016
+        },
+        {
+          "name": "UpperArmTwist1R",
+          "angle": 1.5680655702228639
+        },
+        {
+          "name": "UpperArmTwist2R",
+          "angle": 0.8363016374521941
+        },
+        {
+          "name": "ForearmTwist1R",
+          "angle": 0.6893119047551165
+        },
+        {
+          "name": "ForearmTwist2R",
+          "angle": 1.378623809510233
+        }
+      ],
+      "contact": [
+        0,
+        0.08380492906574122,
+        0
+      ]
+    },
+    {
+      "action": "lie_kick",
+      "finite": true,
+      "twists": [
+        {
+          "name": "UpperArmTwist1L",
+          "angle": 0.024613677897008322
+        },
+        {
+          "name": "UpperArmTwist2L",
+          "angle": 0.013127294878404439
+        },
+        {
+          "name": "ForearmTwist1L",
+          "angle": -0.0015832315195800134
+        },
+        {
+          "name": "ForearmTwist2L",
+          "angle": -0.003166463039160027
+        },
+        {
+          "name": "UpperArmTwist1R",
+          "angle": 1.568066879434955
+        },
+        {
+          "name": "UpperArmTwist2R",
+          "angle": 0.8363023356986427
+        },
+        {
+          "name": "ForearmTwist1R",
+          "angle": 0.6892284887285225
+        },
+        {
+          "name": "ForearmTwist2R",
+          "angle": 1.378456977457045
+        }
+      ],
+      "contact": [
+        0,
+        0.08380492906430353,
+        0
+      ]
+    },
+    {
+      "action": "lie_peek",
+      "finite": true,
+      "twists": [
+        {
+          "name": "UpperArmTwist1L",
+          "angle": 0.1199028183236745
+        },
+        {
+          "name": "UpperArmTwist2L",
+          "angle": 0.06394816977262639
+        },
+        {
+          "name": "ForearmTwist1L",
+          "angle": 0.00621468691914689
+        },
+        {
+          "name": "ForearmTwist2L",
+          "angle": 0.01242937383829378
+        },
+        {
+          "name": "UpperArmTwist1R",
+          "angle": 1.5680680972760217
+        },
+        {
+          "name": "UpperArmTwist2R",
+          "angle": 0.8363029852138782
+        },
+        {
+          "name": "ForearmTwist1R",
+          "angle": 0.6891518763731093
+        },
+        {
+          "name": "ForearmTwist2R",
+          "angle": 1.3783037527462185
+        }
+      ],
+      "contact": [
+        0,
+        0.08380492906405362,
+        0
+      ]
+    },
+    {
+      "action": "lie_stretch",
+      "finite": true,
+      "twists": [
+        {
+          "name": "UpperArmTwist1L",
+          "angle": -0.024655765771025302
+        },
+        {
+          "name": "UpperArmTwist2L",
+          "angle": -0.013149741744546828
+        },
+        {
+          "name": "ForearmTwist1L",
+          "angle": -0.0015372885495058908
+        },
+        {
+          "name": "ForearmTwist2L",
+          "angle": -0.0030745770990117816
+        },
+        {
+          "name": "UpperArmTwist1R",
+          "angle": 2.2685340043836795
+        },
+        {
+          "name": "UpperArmTwist2R",
+          "angle": 1.2098848023379625
+        },
+        {
+          "name": "ForearmTwist1R",
+          "angle": -6.78782989949273e-05
+        },
+        {
+          "name": "ForearmTwist2R",
+          "angle": -0.0001357565979898546
+        }
+      ],
+      "contact": [
+        0,
+        0.08380492906399745,
+        0
+      ]
+    },
+    {
+      "action": "lie_wave",
+      "finite": true,
+      "twists": [
+        {
+          "name": "UpperArmTwist1L",
+          "angle": -0.006561398881537431
+        },
+        {
+          "name": "UpperArmTwist2L",
+          "angle": -0.003499412736819963
+        },
+        {
+          "name": "ForearmTwist1L",
+          "angle": -0.04601650383608209
+        },
+        {
+          "name": "ForearmTwist2L",
+          "angle": -0.09203300767216419
+        },
+        {
+          "name": "UpperArmTwist1R",
+          "angle": 1.5680704748678027
+        },
+        {
+          "name": "UpperArmTwist2R",
+          "angle": 0.8363042532628282
+        },
+        {
+          "name": "ForearmTwist1R",
+          "angle": 0.689004966992281
+        },
+        {
+          "name": "ForearmTwist2R",
+          "angle": 1.378009933984562
+        }
+      ],
+      "contact": [
+        0,
+        0.08380492906398573,
+        0
+      ]
+    },
+    {
+      "action": "peek",
+      "finite": true,
+      "twists": [
+        {
+          "name": "UpperArmTwist1L",
+          "angle": 0.00652689033738155
+        },
+        {
+          "name": "UpperArmTwist2L",
+          "angle": 0.0034810081799368266
+        },
+        {
+          "name": "ForearmTwist1L",
+          "angle": -0.00011931062622999137
+        },
+        {
+          "name": "ForearmTwist2L",
+          "angle": -0.00023862125245998275
+        },
+        {
+          "name": "UpperArmTwist1R",
+          "angle": -0.010668722627286152
+        },
+        {
+          "name": "UpperArmTwist2R",
+          "angle": -0.005689985401219282
+        },
+        {
+          "name": "ForearmTwist1R",
+          "angle": 1.1075233210881817e-05
+        },
+        {
+          "name": "ForearmTwist2R",
+          "angle": 2.2150466421763635e-05
+        }
+      ],
+      "contact": [
+        0,
+        0.005689808699556184,
+        0
+      ]
+    },
+    {
+      "action": "pet",
+      "finite": true,
+      "twists": [
+        {
+          "name": "UpperArmTwist1L",
+          "angle": 0.032440507040885996
+        },
+        {
+          "name": "UpperArmTwist2L",
+          "angle": 0.017301603755139196
+        },
+        {
+          "name": "ForearmTwist1L",
+          "angle": -3.8874926329363815e-05
+        },
+        {
+          "name": "ForearmTwist2L",
+          "angle": -7.774985265872763e-05
+        },
+        {
+          "name": "UpperArmTwist1R",
+          "angle": -0.03244052091309806
+        },
+        {
+          "name": "UpperArmTwist2R",
+          "angle": -0.0173016111536523
+        },
+        {
+          "name": "ForearmTwist1R",
+          "angle": 3.949283342570203e-05
+        },
+        {
+          "name": "ForearmTwist2R",
+          "angle": 7.898566685140406e-05
+        }
+      ],
+      "contact": [
+        0,
+        0.005689808699557595,
+        0
+      ]
+    },
+    {
+      "action": "reach",
+      "finite": true,
+      "twists": [
+        {
+          "name": "UpperArmTwist1L",
+          "angle": 0.2669816533376006
+        },
+        {
+          "name": "UpperArmTwist2L",
+          "angle": 0.14239021511338698
+        },
+        {
+          "name": "ForearmTwist1L",
+          "angle": -0.098624996880155
+        },
+        {
+          "name": "ForearmTwist2L",
+          "angle": -0.19724999376031
+        },
+        {
+          "name": "UpperArmTwist1R",
+          "angle": -0.010674609763360446
+        },
+        {
+          "name": "UpperArmTwist2R",
+          "angle": -0.005693125207125571
+        },
+        {
+          "name": "ForearmTwist1R",
+          "angle": 2.3804874914101624e-05
+        },
+        {
+          "name": "ForearmTwist2R",
+          "angle": 4.760974982820325e-05
+        }
+      ],
+      "contact": [
+        0,
+        0.005689808699556857,
+        0
+      ]
+    },
+    {
+      "action": "run",
+      "finite": true,
+      "twists": [
+        {
+          "name": "UpperArmTwist1L",
+          "angle": 0.15482693143372392
+        },
+        {
+          "name": "UpperArmTwist2L",
+          "angle": 0.08257436343131942
+        },
+        {
+          "name": "ForearmTwist1L",
+          "angle": 0.0009059388687583193
+        },
+        {
+          "name": "ForearmTwist2L",
+          "angle": 0.0018118777375166386
+        },
+        {
+          "name": "UpperArmTwist1R",
+          "angle": 0.15651195838821122
+        },
+        {
+          "name": "UpperArmTwist2R",
+          "angle": 0.08347304447371266
+        },
+        {
+          "name": "ForearmTwist1R",
+          "angle": 0.0004935582930918358
+        },
+        {
+          "name": "ForearmTwist2R",
+          "angle": 0.0009871165861836716
+        }
+      ],
+      "contact": [
+        0,
+        0.00951076913128479,
+        0
+      ]
+    },
+    {
+      "action": "shrug",
+      "finite": true,
+      "twists": [
+        {
+          "name": "UpperArmTwist1L",
+          "angle": 0.03016897046630075
+        },
+        {
+          "name": "UpperArmTwist2L",
+          "angle": 0.016090117582027066
+        },
+        {
+          "name": "ForearmTwist1L",
+          "angle": 0.008624090144121683
+        },
+        {
+          "name": "ForearmTwist2L",
+          "angle": 0.017248180288243365
+        },
+        {
+          "name": "UpperArmTwist1R",
+          "angle": -0.03018386309075844
+        },
+        {
+          "name": "UpperArmTwist2R",
+          "angle": -0.01609806031507117
+        },
+        {
+          "name": "ForearmTwist1R",
+          "angle": -0.008627878643281097
+        },
+        {
+          "name": "ForearmTwist2R",
+          "angle": -0.017255757286562194
+        }
+      ],
+      "contact": [
+        0,
+        0.005689821809708056,
+        0
+      ]
+    },
+    {
+      "action": "sit",
+      "finite": true,
+      "twists": [
+        {
+          "name": "UpperArmTwist1L",
+          "angle": 0.04241878910102133
+        },
+        {
+          "name": "UpperArmTwist2L",
+          "angle": 0.022623354187211377
+        },
+        {
+          "name": "ForearmTwist1L",
+          "angle": 0.004417356520671788
+        },
+        {
+          "name": "ForearmTwist2L",
+          "angle": 0.008834713041343575
+        },
+        {
+          "name": "UpperArmTwist1R",
+          "angle": -0.046221776656480806
+        },
+        {
+          "name": "UpperArmTwist2R",
+          "angle": -0.024651614216789765
+        },
+        {
+          "name": "ForearmTwist1R",
+          "angle": -0.004368944037948201
+        },
+        {
+          "name": "ForearmTwist2R",
+          "angle": -0.008737888075896401
+        }
+      ],
+      "contact": [
+        0,
+        1.1512021037970106,
+        0
+      ]
+    },
+    {
+      "action": "sit_giggle",
+      "finite": true,
+      "twists": [
+        {
+          "name": "UpperArmTwist1L",
+          "angle": 0.20807269848923138
+        },
+        {
+          "name": "UpperArmTwist2L",
+          "angle": 0.11097210586092342
+        },
+        {
+          "name": "ForearmTwist1L",
+          "angle": 0.002846959518358011
+        },
+        {
+          "name": "ForearmTwist2L",
+          "angle": 0.005693919036716022
+        },
+        {
+          "name": "UpperArmTwist1R",
+          "angle": -0.0462195241675292
+        },
+        {
+          "name": "UpperArmTwist2R",
+          "angle": -0.024650412889348907
+        },
+        {
+          "name": "ForearmTwist1R",
+          "angle": -0.004388272807352789
+        },
+        {
+          "name": "ForearmTwist2R",
+          "angle": -0.008776545614705578
+        }
+      ],
+      "contact": [
+        0,
+        1.1512021037970106,
+        0
+      ]
+    },
+    {
+      "action": "sit_kick",
+      "finite": true,
+      "twists": [
+        {
+          "name": "UpperArmTwist1L",
+          "angle": 0.042421259382999704
+        },
+        {
+          "name": "UpperArmTwist2L",
+          "angle": 0.02262467167093318
+        },
+        {
+          "name": "ForearmTwist1L",
+          "angle": 0.004408513534385227
+        },
+        {
+          "name": "ForearmTwist2L",
+          "angle": 0.008817027068770454
+        },
+        {
+          "name": "UpperArmTwist1R",
+          "angle": -0.04621882261085316
+        },
+        {
+          "name": "UpperArmTwist2R",
+          "angle": -0.024650038725788352
+        },
+        {
+          "name": "ForearmTwist1R",
+          "angle": -0.004395274861958503
+        },
+        {
+          "name": "ForearmTwist2R",
+          "angle": -0.008790549723917006
+        }
+      ],
+      "contact": [
+        0,
+        1.1512021037970104,
+        0
+      ]
+    },
+    {
+      "action": "sit_stretch",
+      "finite": true,
+      "twists": [
+        {
+          "name": "UpperArmTwist1L",
+          "angle": 0.15690126060668774
+        },
+        {
+          "name": "UpperArmTwist2L",
+          "angle": 0.0836806723235668
+        },
+        {
+          "name": "ForearmTwist1L",
+          "angle": 0.004294401717742534
+        },
+        {
+          "name": "ForearmTwist2L",
+          "angle": 0.008588803435485067
+        },
+        {
+          "name": "UpperArmTwist1R",
+          "angle": -0.15690140404728084
+        },
+        {
+          "name": "UpperArmTwist2R",
+          "angle": -0.08368074882521645
+        },
+        {
+          "name": "ForearmTwist1R",
+          "angle": -0.004294532208527028
+        },
+        {
+          "name": "ForearmTwist2R",
+          "angle": -0.008589064417054057
+        }
+      ],
+      "contact": [
+        0,
+        1.1512021037970104,
+        0
+      ]
+    },
+    {
+      "action": "sit_wave",
+      "finite": true,
+      "twists": [
+        {
+          "name": "UpperArmTwist1L",
+          "angle": -0.006561398881537431
+        },
+        {
+          "name": "UpperArmTwist2L",
+          "angle": -0.003499412736819963
+        },
+        {
+          "name": "ForearmTwist1L",
+          "angle": -0.04601650383608209
+        },
+        {
+          "name": "ForearmTwist2L",
+          "angle": -0.09203300767216419
+        },
+        {
+          "name": "UpperArmTwist1R",
+          "angle": -0.046218606628964064
+        },
+        {
+          "name": "UpperArmTwist2R",
+          "angle": -0.024649923535447503
+        },
+        {
+          "name": "ForearmTwist1R",
+          "angle": -0.004397057861477241
+        },
+        {
+          "name": "ForearmTwist2R",
+          "angle": -0.008794115722954483
+        }
+      ],
+      "contact": [
+        0,
+        1.1512021037970104,
+        0
+      ]
+    },
+    {
+      "action": "sleep",
+      "finite": true,
+      "twists": [
+        {
+          "name": "UpperArmTwist1L",
+          "angle": 0.05939396462461114
+        },
+        {
+          "name": "UpperArmTwist2L",
+          "angle": 0.03167678113312594
+        },
+        {
+          "name": "ForearmTwist1L",
+          "angle": -0.0015192492553418075
+        },
+        {
+          "name": "ForearmTwist2L",
+          "angle": -0.003038498510683615
+        },
+        {
+          "name": "UpperArmTwist1R",
+          "angle": 1.5680694593507576
+        },
+        {
+          "name": "UpperArmTwist2R",
+          "angle": 0.8363037116537374
+        },
+        {
+          "name": "ForearmTwist1R",
+          "angle": 0.6890672822223957
+        },
+        {
+          "name": "ForearmTwist2R",
+          "angle": 1.3781345644447913
+        }
+      ],
+      "contact": [
+        0,
+        0.08380492909975679,
+        0
+      ]
+    },
+    {
+      "action": "stretch",
+      "finite": true,
+      "twists": [
+        {
+          "name": "UpperArmTwist1L",
+          "angle": 0.16373733541482322
+        },
+        {
+          "name": "UpperArmTwist2L",
+          "angle": 0.08732657888790572
+        },
+        {
+          "name": "ForearmTwist1L",
+          "angle": -4.671120888864097e-05
+        },
+        {
+          "name": "ForearmTwist2L",
+          "angle": -9.342241777728194e-05
+        },
+        {
+          "name": "UpperArmTwist1R",
+          "angle": -0.16373727731531984
+        },
+        {
+          "name": "UpperArmTwist2R",
+          "angle": -0.08732654790150392
+        },
+        {
+          "name": "ForearmTwist1R",
+          "angle": 5.344067974865941e-05
+        },
+        {
+          "name": "ForearmTwist2R",
+          "angle": 0.00010688135949731882
+        }
+      ],
+      "contact": [
+        0,
+        0.005689808698828389,
+        0
+      ]
+    },
+    {
+      "action": "walk",
+      "finite": true,
+      "twists": [
+        {
+          "name": "UpperArmTwist1L",
+          "angle": -0.06969030947137492
+        },
+        {
+          "name": "UpperArmTwist2L",
+          "angle": -0.037168165051399964
+        },
+        {
+          "name": "ForearmTwist1L",
+          "angle": -0.0001470437677184323
+        },
+        {
+          "name": "ForearmTwist2L",
+          "angle": -0.0002940875354368646
+        },
+        {
+          "name": "UpperArmTwist1R",
+          "angle": -0.06870853104626345
+        },
+        {
+          "name": "UpperArmTwist2R",
+          "angle": -0.036644549891340514
+        },
+        {
+          "name": "ForearmTwist1R",
+          "angle": -0.00048139283961163106
+        },
+        {
+          "name": "ForearmTwist2R",
+          "angle": -0.0009627856792232621
+        }
+      ],
+      "contact": [
+        0,
+        0.001027648011602194,
+        0
+      ]
+    },
+    {
+      "action": "wave",
+      "finite": true,
+      "twists": [
+        {
+          "name": "UpperArmTwist1L",
+          "angle": -0.006561398881537431
+        },
+        {
+          "name": "UpperArmTwist2L",
+          "angle": -0.003499412736819963
+        },
+        {
+          "name": "ForearmTwist1L",
+          "angle": -0.04601650383608209
+        },
+        {
+          "name": "ForearmTwist2L",
+          "angle": -0.09203300767216419
+        },
+        {
+          "name": "UpperArmTwist1R",
+          "angle": -0.010673795073377923
+        },
+        {
+          "name": "UpperArmTwist2R",
+          "angle": -0.00569269070580156
+        },
+        {
+          "name": "ForearmTwist1R",
+          "angle": -1.1851083833469012e-06
+        },
+        {
+          "name": "ForearmTwist2R",
+          "angle": -2.3702167666938024e-06
+        }
+      ],
+      "contact": [
+        0,
+        0.00568981699503202,
+        0
+      ]
+    },
+    {
+      "action": "yawn",
+      "finite": true,
+      "twists": [
+        {
+          "name": "UpperArmTwist1L",
+          "angle": 0.23976160237912603
+        },
+        {
+          "name": "UpperArmTwist2L",
+          "angle": 0.12787285460220055
+        },
+        {
+          "name": "ForearmTwist1L",
+          "angle": 0.004331010263970116
+        },
+        {
+          "name": "ForearmTwist2L",
+          "angle": 0.008662020527940233
+        },
+        {
+          "name": "UpperArmTwist1R",
+          "angle": -0.1637227983580607
+        },
+        {
+          "name": "UpperArmTwist2R",
+          "angle": -0.08731882579096571
+        },
+        {
+          "name": "ForearmTwist1R",
+          "angle": -2.3112268243669805e-05
+        },
+        {
+          "name": "ForearmTwist2R",
+          "angle": -4.622453648733961e-05
+        }
+      ],
+      "contact": [
+        0,
+        0.005689804802495426,
+        0
+      ]
+    }
+  ],
+  "captures": [
+    "assets\\rin\\blender\\production-v5\\review\\runtime\\held.png",
+    "assets\\rin\\blender\\production-v5\\review\\runtime\\idle.png",
+    "assets\\rin\\blender\\production-v5\\review\\runtime\\lie.png",
+    "assets\\rin\\blender\\production-v5\\review\\runtime\\run.png",
+    "assets\\rin\\blender\\production-v5\\review\\runtime\\sit.png",
+    "assets\\rin\\blender\\production-v5\\review\\runtime\\stretch.png",
+    "assets\\rin\\blender\\production-v5\\review\\runtime\\walk.png",
+    "assets\\rin\\blender\\production-v5\\review\\runtime\\wave.png"
+  ],
+  "twist_regression": {
+    "ok": true,
+    "checks": [
+      "8 joint factors",
+      "quaternion sign equivalence",
+      "180 degree swing singularity",
+      "legacy no-op"
+    ]
+  },
+  "seconds": 9.44,
+  "ok": true
+}

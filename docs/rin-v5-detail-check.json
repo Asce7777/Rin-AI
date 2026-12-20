@@ -1,0 +1,138 @@
+{
+  "errors": [],
+  "sha256": "7748c20353fb3a66927b6e819b3fa36f037f05e14b41a45873e8d5fc201be661",
+  "max_position_uv_error": 0.0,
+  "max_missing_source_vertex_error": 0.0,
+  "all_images_byte_identical": true,
+  "images": [
+    {
+      "sha256": "5d67b4e7cdc85738f28a15b500abaadc14e8953d1729ece087726e00c3a485b6",
+      "size": [
+        8192,
+        8192
+      ]
+    },
+    {
+      "sha256": "9aac93d3d705154f9ee12f757ed3114dc4d90844278ec1078f1bc273ea24d64c",
+      "size": [
+        4096,
+        4096
+      ]
+    },
+    {
+      "sha256": "d61b1df61ca46018ad9ad49e4bfd5a82e601d480969b56e8fd613bd2e0a6bde3",
+      "size": [
+        4096,
+        4096
+      ]
+    },
+    {
+      "sha256": "de2073a3c87e86c1852efd526329cb33b4aeaaf72271c10617fe3e46f3097d23",
+      "size": [
+        2048,
+        2048
+      ]
+    }
+  ],
+  "joints": 64,
+  "triangles": 1269332,
+  "skin": [
+    {
+      "mesh": "Rin_Body_v5_FullSource",
+      "max_weight_error": 1.7881393432617188e-07,
+      "max_influences": 4,
+      "unweighted_vertices": 0,
+      "joint_indices_valid": true
+    },
+    {
+      "mesh": "Rin_Face_v5_FullSource",
+      "max_weight_error": 0.0,
+      "max_influences": 3,
+      "unweighted_vertices": 0,
+      "joint_indices_valid": true
+    },
+    {
+      "mesh": "Rin_Hair_v5_FullSource",
+      "max_weight_error": 1.1920928955078125e-07,
+      "max_influences": 4,
+      "unweighted_vertices": 0,
+      "joint_indices_valid": true
+    },
+    {
+      "mesh": "Rin_Jacket_v5_FullSource",
+      "max_weight_error": 1.7881393432617188e-07,
+      "max_influences": 4,
+      "unweighted_vertices": 0,
+      "joint_indices_valid": true
+    }
+  ],
+  "twist_weighted_vertices": {
+    "ForearmTwist1.L": 18957,
+    "ForearmTwist2.L": 6221,
+    "UpperArmTwist1.L": 41336,
+    "UpperArmTwist2.L": 28116,
+    "ForearmTwist1.R": 13832,
+    "ForearmTwist2.R": 6665,
+    "UpperArmTwist1.R": 39610,
+    "UpperArmTwist2.R": 26316
+  },
+  "animated_twist_channels": {
+    "Idle": [],
+    "LookAround": [],
+    "Rin_Hand_Demo": [
+      "ForearmTwist1.L",
+      "ForearmTwist2.L",
+      "ForearmTwist1.R",
+      "ForearmTwist2.R"
+    ],
+    "Rin_Idle": [
+      "ForearmTwist1.L",
+      "ForearmTwist2.L",
+      "ForearmTwist1.R",
+      "ForearmTwist2.R"
+    ],
+    "Rin_Run": [
+      "UpperArmTwist1.L",
+      "UpperArmTwist2.L",
+      "ForearmTwist1.R",
+      "ForearmTwist2.R",
+      "UpperArmTwist1.R",
+      "UpperArmTwist2.R"
+    ],
+    "Rin_Walk": [
+      "UpperArmTwist1.L",
+      "UpperArmTwist2.L",
+      "ForearmTwist1.R",
+      "ForearmTwist2.R",
+      "UpperArmTwist1.R",
+      "UpperArmTwist2.R"
+    ],
+    "Rin_Wave": [
+      "ForearmTwist1.L",
+      "ForearmTwist2.L",
+      "UpperArmTwist1.L",
+      "UpperArmTwist2.L"
+    ],
+    "WalkInPlace": [
+      "UpperArmTwist1.L",
+      "UpperArmTwist2.L",
+      "UpperArmTwist1.R",
+      "UpperArmTwist2.R"
+    ],
+    "Wave": [
+      "ForearmTwist1.L",
+      "ForearmTwist2.L",
+      "UpperArmTwist1.L",
+      "UpperArmTwist2.L"
+    ]
+  },
+  "morph_geometry_errors": {
+    "JawOpen": 0.0,
+    "Smile": 0.0,
+    "Concern": 0.0,
+    "BrowRaise": 0.0,
+    "BlinkLeft": 0.0,
+    "BlinkRight": 0.0
+  },
+  "ok": true
+}

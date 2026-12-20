@@ -40,12 +40,14 @@ def vision_ollama_config(*, host: str = "", model: str = "") -> OllamaConfig:
     Call sites asking for different contexts made Ollama reload the model, and
     leaving the context unset loaded it at 32k tokens.
     """
+    resolved_model = model or LOCAL_VISION_MODEL
+    shares_chat_model = resolved_model == LOCAL_MODEL_NAME
     return OllamaConfig(
         host=host or OLLAMA_HOST,
-        model=model or LOCAL_VISION_MODEL,
+        model=resolved_model,
         auto_start=OLLAMA_AUTO_START,
-        keep_alive=OLLAMA_VISION_KEEP_ALIVE or None,
-        num_ctx=OLLAMA_VISION_NUM_CTX,
+        keep_alive=(OLLAMA_KEEP_ALIVE if shares_chat_model else OLLAMA_VISION_KEEP_ALIVE) or None,
+        num_ctx=OLLAMA_NUM_CTX if shares_chat_model else OLLAMA_VISION_NUM_CTX,
         max_image_side=VISION_MAX_IMAGE_SIDE,
     )
 

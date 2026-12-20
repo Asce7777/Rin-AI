@@ -21,9 +21,12 @@ unit-tested in isolation.
 """
 from __future__ import annotations
 
+import time
 from typing import Any, Callable, Dict, List, Optional
 
 from contracts import RuntimeState
+from brains.chat import ChatCallers
+from brains.orchestrator import BrainKnobs
 from memory import MemoryStore
 from runtime.identity import is_protected_user
 from tools import ToolCall, ToolExecutor
@@ -43,9 +46,10 @@ from runtime.summarizers import (
 )
 
 try:
-    from config import RAG_ENABLED
+    from config import MEMORY_ENABLED, RAG_ENABLED
 except Exception:
     RAG_ENABLED = False
+    MEMORY_ENABLED = False
 
 from ._natural_tool import SPOKEN_FILE_MAX_CHARS, friendly_tool_error
 from ._types import TurnResult
@@ -84,6 +88,11 @@ def summarize_file_contents(
     cleaned, _ = _sanitize_model_reply(draft)
     cleaned = cleaned.strip()
     return cleaned or "I couldn't summarize the file."
+
+
+# How long a staged "shall I go ahead?" stays answerable. After this a bare "yes" belongs to
+# whatever was said since (Rin also speaks unprompted), not to an old file deletion.
+PENDING_CONFIRMATION_SECONDS = 180.0
 
 
 def try_pending_memory_delete(
@@ -135,26 +144,57 @@ def try_pending_tool_call(
     call_openai: CallFn,
     add_turn_to_history: AddTurnFn,
     spoken: bool = False,
+    chat_callers: Optional[ChatCallers] = None,
+    brain_knobs: Optional[BrainKnobs] = None,
 ) -> Optional[TurnResult]:
     """Handle a pending ``pending_tool_call`` yes/no turn."""
     if state.pending_tool_call is None:
         return None
 
     pending_tool = state.pending_tool_call
+    staged_at = pending_tool.get("staged_at")
+    if isinstance(staged_at, (int, float)) and time.time() - staged_at > PENDING_CONFIRMATION_SECONDS:
+        # Asked long ago: a "yes" now is about something else, never about this.
+        state.pending_tool_call = None
+        print("\n[TOOLS] natural_tool_pending_expired")
+        return None
+    private = bool(getattr(state, "turn_private", False) or pending_tool.get("private") or (pending_tool.get("native_continuation") or {}).get("private"))
+    audit_private = bool(private or pending_tool.get("audit_private") or not MEMORY_ENABLED or not state.memory_write_enabled)
+    if private:
+        add_turn_to_history = lambda *_args: None
+    elif audit_private:
+        from runtime.session import add_turn_to_history as add_session_turn
+
+        def add_turn_to_history(user_text: str, assistant_text: str) -> None:
+            add_session_turn(state.user_id, user_text, assistant_text, persist=False)
+
+    def finish(result: TurnResult) -> TurnResult:
+        result.allow_persistence = not audit_private
+        return result
 
     if _is_affirmation(text):
         state.pending_tool_call = None
+        pending_user = str(pending_tool.get("user_id") or "").strip().lower()
+        if pending_user and pending_user != state.user_id.strip().lower():
+            reply = "That action was requested by someone else. Please ask me to do it again."
+            add_turn_to_history(text, reply)
+            return finish(TurnResult(reply=reply))
+        pending_surface = pending_tool.get("surface", getattr(state, "reminder_surface", "local"))
+        if pending_surface != getattr(state, "reminder_surface", "local"):
+            reply = "Please confirm that action in the same conversation where you requested it."
+            state.pending_tool_call = pending_tool
+            add_turn_to_history(text, reply)
+            return finish(TurnResult(reply=reply))
         if not tool_executor:
             reply = "Tools are disabled right now."
             add_turn_to_history(text, reply)
             print("\n[TOOLS] natural_tool_confirmed")
-            return TurnResult(reply=reply)
+            return finish(TurnResult(reply=reply))
 
         actions_executed: List[Dict[str, Any]] = []
         score_ok = False
         pending_score = pending_tool.get("voice_score")
         pending_threshold = pending_tool.get("voice_threshold")
-        pending_user = (pending_tool.get("user_id") or "").strip().lower()
         if isinstance(pending_score, (int, float)) and pending_threshold is not None:
             if pending_score >= float(pending_threshold):
                 score_ok = is_protected_user(pending_user)
@@ -163,7 +203,7 @@ def try_pending_tool_call(
             reply = _tool_restricted_message(voice_store)
             add_turn_to_history(text, reply)
             print("\n[TOOLS] natural_tool_confirmed")
-            return TurnResult(reply=reply, actions_executed=actions_executed)
+            return finish(TurnResult(reply=reply, actions_executed=actions_executed))
 
         call = ToolCall(
             name=pending_tool["name"],
@@ -174,10 +214,12 @@ def try_pending_tool_call(
         res = tool_executor.execute(
             call.name,
             call.args,
-            user_prompt=text_for_brain,
+            user_prompt=pending_tool.get("raw") or text_for_brain,
             confirmed=True,
             trace_id=trace_id or "",
             user_id=state.user_id,
+            surface=pending_surface,
+            private=audit_private,
         )
         actions_executed.append(
             {
@@ -187,6 +229,28 @@ def try_pending_tool_call(
                 "error": res.error,
             }
         )
+
+        continuation = pending_tool.get("native_continuation")
+        if continuation is not None and chat_callers is not None and brain_knobs is not None:
+            from contracts import IntentResult, Transcript
+            from ._agent import run_native_turn
+            from ._post_brain import _RESULT_DATA_PASSTHROUGH_TOOLS
+
+            if call.name in _RESULT_DATA_PASSTHROUGH_TOOLS and isinstance(res.data, dict):
+                actions_executed[-1]["data"] = res.data
+            original_text = continuation["text_for_brain"]
+            continuation = {**continuation, "audit_private": audit_private or continuation.get("audit_private", False)}
+            draft, reply = run_native_turn(
+                chat_callers=chat_callers,
+                transcript=Transcript(trace_id=trace_id or "", raw_text=original_text, normalized_text=original_text),
+                intent_result=IntentResult(trace_id=trace_id or ""),
+                brain_knobs=brain_knobs, state=state, context="", text_for_brain=original_text,
+                trace_id=trace_id, tool_executor=tool_executor, allow_tools=allow_tools,
+                on_sentence=None, speak=None, actions_executed=actions_executed,
+                continuation=continuation, confirmed_result=res,
+            )
+            add_turn_to_history(text, reply)
+            return finish(TurnResult(reply=reply, actions_executed=actions_executed, brain_source=draft.source))
 
         reply: str = ""
         if res.success and call.name in {"read_file", "read_file_full"}:
@@ -207,12 +271,16 @@ def try_pending_tool_call(
                 )
                 if allow_tools_for_user(state.user_id):
                     state.pending_tool_call = {
+                        "staged_at": time.time(),
                         "name": "read_file_full",
                         "args": {"path": path},
                         "raw": pending_tool.get("raw", ""),
                         "voice_score": state.recognized_voice_score,
                         "voice_threshold": state.recognized_voice_threshold,
                         "user_id": state.user_id,
+                        "surface": pending_surface,
+                        "private": private,
+                        "audit_private": audit_private,
                     }
                     reply = (
                         f"Summary of {path}:\n{summary}\n\n"
@@ -225,6 +293,7 @@ def try_pending_tool_call(
             if isinstance(data, dict):
                 state.last_web_search_results = data.get("results") or []
                 state.last_web_search_query = data.get("query") or ""
+                state.last_web_search_at = time.time()
             reply = _summarize_web_results_with_brain(
                 query=state.last_web_search_query or "",
                 results=state.last_web_search_results or [],
@@ -243,25 +312,27 @@ def try_pending_tool_call(
             path = data.get("path", "") if isinstance(data, dict) else ""
             reply = f"Generated image at {path}." if path else "Image generated."
         elif res.success:
-            reply = "Done."
+            reply = res.summary.strip() or "Done."
         else:
             reply = friendly_tool_error(call.name, res.error)
 
         add_turn_to_history(text, reply)
         print("\n[TOOLS] natural_tool_confirmed")
-        return TurnResult(reply=reply, actions_executed=actions_executed)
+        return finish(TurnResult(reply=reply, actions_executed=actions_executed))
 
     if _is_negation(text):
         state.pending_tool_call = None
         reply = "Okay, cancelled."
         add_turn_to_history(text, reply)
         print("\n[TOOLS] natural_tool_cancelled")
-        return TurnResult(reply=reply)
+        return finish(TurnResult(reply=reply))
 
-    reply = "Please say yes or no to confirm that tool action."
-    add_turn_to_history(text, reply)
-    print("\n[TOOLS] natural_tool_pending")
-    return TurnResult(reply=reply)
+    # Neither a go-ahead nor a refusal: the user moved on, or asked something first. Drop the
+    # staged action and answer what they said; if they still want it, asking again stages it
+    # again. Insisting on "yes or no" here used to trap every later turn.
+    state.pending_tool_call = None
+    print("\n[TOOLS] natural_tool_pending_dropped")
+    return None
 
 
 def try_pending_rag_rebuild(
@@ -299,10 +370,9 @@ def try_pending_rag_rebuild(
         print("\n[NLU] name=memory_rag_rebuild_cancel")
         return TurnResult(reply=reply)
 
-    reply = "Please say yes or no to confirm the rebuild."
-    add_turn_to_history(text, reply)
-    print("\n[NLU] name=memory_rag_rebuild_pending")
-    return TurnResult(reply=reply)
+    state.pending_rag_rebuild = None          # the user moved on; the rebuild is simply not done
+    print("\n[NLU] name=memory_rag_rebuild_dropped")
+    return None
 
 
 __all__ = [

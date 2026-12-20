@@ -11,6 +11,8 @@ __pycache__/
 # Logs
 logs/
 log_archive/
+debug.log
+music_cache/
 
 # Memory / local data (Rin-specific)
 memory_db/
@@ -43,6 +45,14 @@ voice_models/
 # Test cache
 pytest-cache-files-*
 .pytest_cache/
+.test_runs/
+.test-temp-*/
+.avatar/
+.rin/
+.models/
+
+# Regenerable intermediates of the v6 model build (scripts/prepare_rin_v6.py)
+assets/rin/blender/production-v6/build/
 
 # Backup / tmp / debug artifacts
 *.bak
