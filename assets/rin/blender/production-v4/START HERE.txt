@@ -1,0 +1,29 @@
+RIN FULL QUALITY V4
+
+rin-full-quality-v4.blend: editable full-resolution Blender master.
+rin-full-quality-v4.glb: selected desktop model and full-quality export.
+
+All 1,269,332 source triangles retained. Original 8K color and 4K supporting
+maps retained byte-for-byte. No decimation or texture resizing.
+
+Open the .blend and press Play for Rin_Idle. In the Action Editor choose:
+  Rin_Idle -- breathing, balance, relaxed hands and secondary motion
+  Rin_Walk -- coordinated full-body walk
+  Rin_Run  -- coordinated running gait
+  Rin_Wave -- wave, including articulated fingers
+The four original clips are also preserved.
+
+Separate objects: Rin_Body_v4, Rin_Face_v4, Rin_Hair_v4, Rin_Jacket_v4.
+56 deform joints including 30 fitted finger joints and five secondary joints.
+Blender IK switches and Face_ custom properties remain on Rin_BodyRig.
+FK is the default; enable an IK_ property to pose its CTRL and POLE bones.
+
+Start Rin.cmd launches the AI and this body. Rin Workshop.cmd opens the local
+preview, including full body, portrait and hand detail framing. The app supplies
+all 30 interactive actions, contact IK, dynamic springs and live face materials.
+
+Surface separation is not garment retopology, cloth simulation, hair collisions,
+or a complete VRM facial rig. The original sources and v2/v3 files are retained.
+
+Build/verification scripts are in scripts/ and reports in docs/rin-v4-*.json.
+runtime-motion.json stores the app poses baked into the portable actions.

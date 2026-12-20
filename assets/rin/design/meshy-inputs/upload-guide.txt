@@ -1,0 +1,26 @@
+RIN / MESHY INPUT PACK V1
+Created 2026-10-18 using the built-in image-generation tool, guided by the original Rin concept sheet.
+These are generated 2D reconstruction references, not renders or measurements of an existing finished 3D model. Minor line/fold differences between views remain possible.
+
+UPLOAD FILES
+Primary/front: rin-front-a-pose-v1.png
+Additional left side (nose points left): rin-left-profile-a-pose-v1.png
+Additional back: rin-back-a-pose-v1.png
+Upload these as separate images of ONE character to Multi-view Images to 3D. Do not use Batch Images to 3D, which creates separate models. Do not upload the whole concept collage as the primary image.
+
+RECOMMENDED STARTING WORKFLOW
+1. Choose Image to 3D, Standard/high-detail generation and the latest available standard model that supports multi-view.
+2. Upload front as the primary image, then the profile and back as additional views. If you only have single-image input, use the front image.
+3. Leave Image Enhancement OFF initially to preserve the supplied design. Keep the shown A-pose; use A-pose control if offered in your selected mode. Controls vary by generation pipeline.
+4. Generate the detailed source mesh before aggressive polygon reduction. Inspect the untextured face profile, fingers, collar, hair/neck separation, armpits and gap between legs. Reject obvious fused parts before texturing.
+5. If the interface supports a descriptive instruction (for example 3D Agent), use meshy-prompt.txt with the references. Standard Image to 3D is image-driven and may not expose an additional geometry-prompt field.
+6. Use meshy-texture-prompt.txt in the TEXTURE prompt field. This controls appearance, not mesh shape. Start with 4K textures if available and retain the original high-detail mesh.
+7. Keep companion generation separate. After selecting the best source mesh, optimize/retopologize and rig for animation; generation prompts do not guarantee suitable facial topology or expressions.
+8. Export GLB with embedded textures, plus FBX/BLEND if available for downstream editing. Replacing the project's existing GLB alone does not swap its currently procedural runtime model.
+
+MESHY OFFICIAL DOCUMENTATION (checked 2026-10-18)
+Image to 3D: https://docs.meshy.ai/en/webapp/image-to-3d
+Multi-view preparation: https://help.meshy.ai/en/articles/12634481-how-to-use-multi-view
+Texture field: https://docs.meshy.ai/en/api/image-to-3d
+VTuber/face finishing workflow: https://www.meshy.ai/tutorials/how-to-make-a-vtuber-3d-model
+

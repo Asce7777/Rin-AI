@@ -1,0 +1,46 @@
+{
+  "id": "rin-articulated-v6",
+  "name": "Rin Articulated v6",
+  "url": "../blender/production-v6/rin-articulated-v6.glb",
+  "sha256": "c3344d2a2f3b185df575a1a0459a03820f34f72476e24de7b611f71043c1ca0b",
+  "bytes": 112316708,
+  "triangles": 1269332,
+  "joints": 67,
+  "morph_targets": [
+    "JawOpen",
+    "Smile",
+    "Concern",
+    "BrowRaise",
+    "BlinkLeft",
+    "BlinkRight"
+  ],
+  "authoring_master": "assets/rin/blender/production-v6/rin-articulated-v6.blend",
+  "source_master": "assets/rin/blender/production-v5/rin-articulated-v5.blend",
+  "runtime_color_size": 8192,
+  "master_color_size": 8192,
+  "parts": [
+    "body",
+    "face",
+    "hair",
+    "jacket"
+  ],
+  "finger_bones": 30,
+  "twist_bones": 8,
+  "secondary_bones": [
+    "HairSway.L",
+    "HairSway.R",
+    "HairSway.Back",
+    "JacketHem.L",
+    "JacketHem.R",
+    "JacketHem.Back",
+    "JacketCollar.L",
+    "JacketCollar.R"
+  ],
+  "preserve_source_detail": true,
+  "companion": {
+    "url": "../blender/production-v6/rin-companion.glb",
+    "sha256": "6480d0707ce1e9439b4e18104c38a63ae8fefc7ccbe922aca755ee6363b1d5f2",
+    "bytes": 747760,
+    "triangles": 40768
+  }
+}

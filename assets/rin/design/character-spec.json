@@ -1,0 +1,80 @@
+{
+  "name": "Rin",
+  "concept": "Adult observatory technician",
+  "style": "Adult anime observatory technician with refined facial surfaces, amber iris shading, asymmetric swept hair volumes, fitted layered garments and a segmented instrument companion",
+  "appearance": {
+    "hair": "Short asymmetric indigo bob with tapered layered locks, teal nape feathers, cheek framing, crown flyaways and a gold crescent clip",
+    "eyes": "Warm amber",
+    "costume": "Midnight navy utility jacket, cream lining, amber piping, cream shirt, charcoal shorts and opaque leggings, utility boots and side pouch",
+    "companion_prop": "Floating segmented ivory and dark-metal instrument ring with recessed teal lens, structural spokes and amber indicators"
+  },
+  "personality_in_motion": "Curious, quietly playful and technically capable. Small attentive glances; unhurried idle stretches; no constant bouncing.",
+  "reference_image": "rin-technician-reference.png",
+  "reference_tool": "image_gen.imagegen",
+  "reference_prompt": "Production character design reference sheet for an ORIGINAL adult female 3D desktop AI companion named Rin, an observatory technician. Premium stylized 3D game character art / cel-shaded anime direction. An adult with an oversized cropped midnight navy utility jacket, cream inner lining and amber piping, practical cream top, charcoal utility shorts over opaque dark leggings, chunky lightweight utility boots and utility pouches. Short layered dark indigo hair, muted teal inner streak, crescent moon hair clip, warm amber eyes. A small floating instrument ring with teal and amber lights. Front, side and back views plus calm, delighted, curious, concerned, sleepy and surprised expressions. Clear uncluttered production reference sheet; original design rather than a copied character.",
+  "reference_prompt_record": "Design brief retained for reproducibility; image generation is stochastic.",
+  "source_mesh": "../web/mesh.js",
+  "exported_model": "../models/rin-technician.glb",
+  "rig": {
+    "type": "Hierarchical skeletal rig with eight weighted limb/garment skins",
+    "units": "metres",
+    "up": "+Y",
+    "front": "+Z",
+    "facial_system": "Sampled facial surface with soft cheek and nose color, curved almond eye apertures, amber iris atlas, attached lash ribbons, independent lids, shaped mouth/brows and playback-timed mouth opening",
+    "animation_clips": [
+      "idle",
+      "walk",
+      "climb",
+      "sit",
+      "lie",
+      "sleep",
+      "wave",
+      "stretch",
+      "yawn",
+      "peek",
+      "dance",
+      "celebrate",
+      "shrug",
+      "inspect",
+      "hop",
+      "reach",
+      "held",
+      "sit_wave",
+      "sit_kick",
+      "sit_stretch",
+      "sit_giggle",
+      "lie_wave",
+      "lie_kick",
+      "lie_stretch",
+      "lie_peek",
+      "pet",
+      "floor_sit",
+      "fall",
+      "land"
+    ],
+    "limitations": "Procedural interpretation, not exact sculpted/hand-painted reference parity. No cloth simulation or VRM expression presets. Runtime facial geometry is not a set of exported glTF face-expression clips.",
+    "motion": "Two-bone walking IK, action-entry quaternion blends, impact-to-rest landing, damped hair, posed anatomical support contact"
+  },
+  "mesh_version": 4,
+  "source_modules": [
+    "../web/mesh.js",
+    "../web/head.js",
+    "../web/hair.js",
+    "../web/body.js",
+    "../web/instrument.js",
+    "../web/sculpt.js",
+    "../web/character.js",
+    "../web/viewer.js"
+  ],
+  "materials": {
+    "textures": "Deterministic locally authored amber iris, hair fiber, weave/knit/leather albedo and normal atlases. No downloaded third-party character model or textures.",
+    "export": "Embedded PNG textures, explicit tangent frames and clamped reflectance colors; optimized skeletal keys. Selected palette colors are applied during fresh export construction."
+  },
+  "review_images": [
+    "rin-model-review.png",
+    "rin-before-after.png",
+    "rin-face-preview.png",
+    "rin-body-preview.png",
+    "rin-lying-preview.png"
+  ]
+}

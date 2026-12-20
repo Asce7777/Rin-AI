@@ -1,0 +1,8 @@
+{
+  "tool": "built-in image_gen",
+  "intent": "precise-object-edit",
+  "edit_target": "face-albedo-upright-input.png",
+  "style_reference": "assets/rin/design/rin-technician-reference.png",
+  "generated_image": "face-retouch-projection-v2.png",
+  "use": "Local eye/mouth texture retouch; projected onto existing 3D geometry and checked in Blender before export."
+}

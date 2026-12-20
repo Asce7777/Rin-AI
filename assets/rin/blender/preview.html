@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Rin · Body rig preview</title>
+  <style>
+    *{box-sizing:border-box}html,body{margin:0;height:100%;overflow:hidden;background:#242933;color:#eee9df;font:14px system-ui,sans-serif}
+    #stage{position:absolute;inset:0}canvas{display:block;width:100%;height:100%;touch-action:none}
+    header{position:absolute;top:25px;left:30px;pointer-events:none}h1{font:500 30px Georgia,serif;letter-spacing:.14em;margin:0 0 7px}header p{color:#b8c2ca;font-size:12px;margin:0;letter-spacing:.04em}
+    #status{position:absolute;top:26px;right:30px;color:#bdc9d1;font-size:12px;max-width:300px;text-align:right}
+    nav{position:absolute;bottom:25px;left:50%;transform:translateX(-50%);display:flex;gap:8px;padding:12px;background:#141b25e8;border:1px solid #6c76814d;border-radius:18px;flex-wrap:wrap;justify-content:center;max-width:calc(100% - 30px);width:max-content}
+    button{font:inherit;border:1px solid #747f8b66;border-radius:9px;color:#e0e6ea;background:#293340;padding:9px 14px;cursor:pointer}button:hover{background:#374653}button[aria-pressed=true]{background:#d4a15c;color:#18202b;border-color:#edc488}button:focus-visible{outline:2px solid #7dc5cd;outline-offset:3px}
+    #hint{position:absolute;left:30px;bottom:105px;color:#9faeb9;font-size:12px;pointer-events:none}
+    @media(max-width:650px){header{top:18px;left:18px}#status{top:85px;left:18px;text-align:left}#hint{left:18px;bottom:140px}nav{bottom:14px;gap:6px;padding:9px}button{padding:8px 10px;font-size:12px}}
+  </style>
+  <script type="importmap">{"imports":{"three":"/vendor/build/three.module.js"}}</script>
+</head>
+<body>
+  <div id="stage"></div>
+  <header><h1>RIN ☾</h1><p>Observatory technician · Body rig preview</p></header>
+  <div id="status" role="status">Loading Rin…</div>
+  <div id="hint">Drag to rotate · Scroll to zoom<br>Face and individual fingers are not animated yet.</div>
+  <nav aria-label="Preview controls">
+    <button data-action="Rest" aria-pressed="false">Neutral</button>
+    <button data-action="Idle" aria-pressed="true">Idle</button>
+    <button data-action="Wave" aria-pressed="false">Wave</button>
+    <button data-action="LookAround" aria-pressed="false">Look around</button>
+    <button data-action="WalkInPlace" aria-pressed="false">Walk test</button>
+    <button id="pause" aria-pressed="false">Pause</button>
+    <button id="face" aria-pressed="false">Face</button>
+    <button id="reset">Reset view</button>
+  </nav>
+  <script type="module">
+    import * as T from 'three';
+    import {GLTFLoader} from '/vendor/examples/jsm/loaders/GLTFLoader.js';
+    const status=document.querySelector('#status');
+    window.rinPreview={ready:false,error:null};
+    try {
+      const renderer=new T.WebGLRenderer({antialias:true,preserveDrawingBuffer:true});
+      renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));renderer.outputColorSpace=T.SRGBColorSpace;
+      renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.05;
+      renderer.setClearColor('#242933');document.querySelector('#stage').append(renderer.domElement);
+      const scene=new T.Scene();scene.add(new T.HemisphereLight('#fff5e9','#77899d',2));
+      for(const [color,power,pos] of [['#fff2df',2.5,[-2,3,4]],['#c3dbea',1,[3,1,2]],['#a4cddc',1.7,[1,3,-3]]]){
+        const light=new T.DirectionalLight(color,power);light.position.set(...pos);scene.add(light);
+      }
+      const camera=new T.PerspectiveCamera(30,1,.01,30);
+      let angle=0,zoom=1,face=false,paused=false,active='Idle';
+      function resize(){renderer.setSize(innerWidth,innerHeight);camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();positionCamera()}
+      function positionCamera(){const target=new T.Vector3(0,face?1.49:.87,0);const distance=(face?1.0:3.9)*zoom*Math.max(1,.72/camera.aspect);camera.position.copy(target).add(new T.Vector3(Math.sin(angle)*distance,0,Math.cos(angle)*distance));camera.lookAt(target)}
+      window.addEventListener('resize',resize);resize();
+      const gltf=await new GLTFLoader().loadAsync('/model.glb',e=>{if(e.total)status.textContent=`Loading Rin… ${Math.round(e.loaded/e.total*100)}%`});
+      scene.add(gltf.scene);const skinned=[];
+      gltf.scene.traverse(o=>{if(o.isSkinnedMesh){o.frustumCulled=false;skinned.push(o)}if(o.material?.map)o.material.map.anisotropy=Math.min(8,renderer.capabilities.getMaxAnisotropy())});
+      const mixer=new T.AnimationMixer(gltf.scene),clips=new Map(gltf.animations.map(c=>[c.name,c]));
+      const info={animations:gltf.animations.map(c=>({name:c.name,duration:c.duration})),
+        skins:skinned.length,bones:skinned[0]?.skeleton.bones.map(b=>b.name),
+        vertices:skinned.reduce((n,o)=>n+o.geometry.attributes.position.count,0),
+        triangles:skinned.reduce((n,o)=>n+o.geometry.index.count/3,0)};
+      function play(name,time=0){if(name!=='Rest'&&!clips.has(name))throw Error('Missing animation '+name);mixer.stopAllAction();if(name!=='Rest'){const a=mixer.clipAction(clips.get(name));a.reset().play();mixer.setTime(time)}active=name;document.querySelectorAll('[data-action]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.action===name)));gltf.scene.updateMatrixWorld(true);skinned.forEach(s=>s.skeleton.update())}
+      play('Idle');
+      document.querySelectorAll('[data-action]').forEach(b=>b.onclick=()=>play(b.dataset.action));
+      document.querySelector('#pause').onclick=()=>{paused=!paused;document.querySelector('#pause').textContent=paused?'Play':'Pause';document.querySelector('#pause').setAttribute('aria-pressed',String(paused))};
+      document.querySelector('#face').onclick=()=>{face=!face;zoom=1;positionCamera();document.querySelector('#face').setAttribute('aria-pressed',String(face))};
+      document.querySelector('#reset').onclick=()=>{angle=0;zoom=1;face=false;document.querySelector('#face').setAttribute('aria-pressed','false');positionCamera()};
+      let drag=null;const canvas=renderer.domElement;
+      canvas.addEventListener('pointerdown',e=>{drag=e.clientX;canvas.setPointerCapture(e.pointerId)});
+      canvas.addEventListener('pointermove',e=>{if(drag!==null){angle-=(e.clientX-drag)*.008;drag=e.clientX;positionCamera()}});
+      canvas.addEventListener('pointerup',()=>drag=null);canvas.addEventListener('pointercancel',()=>drag=null);
+      canvas.addEventListener('wheel',e=>{e.preventDefault();zoom=T.MathUtils.clamp(zoom*Math.exp(e.deltaY*.001),.5,1.7);positionCamera()},{passive:false});
+      status.textContent=skinned.some(s=>s.material?.name.includes('CleanAmber'))?'Upright neutral head · Retouched eyes and mouth':'Full-resolution master · 8K color texture';
+      const clock=new T.Clock();let frames=0,total=0;
+      renderer.setAnimationLoop(()=>{const dt=Math.min(clock.getDelta(),.1);if(!paused)mixer.update(dt);renderer.render(scene,camera);frames++;total+=dt;if(total>3){window.rinPreview.fps=frames/total;frames=0;total=0}});
+      function sample(){gltf.scene.updateMatrixWorld(true);return skinned.flatMap(s=>{s.skeleton.update();const count=s.geometry.attributes.position.count;const result=[];for(let i=0;i<128;i++){const p=s.getVertexPosition(Math.floor(i*(count-1)/127),new T.Vector3()).applyMatrix4(s.matrixWorld);result.push(...p.toArray())}return result})}
+      window.rinPreview={ready:true,error:null,info,capture(name,time=0,close=false){paused=true;face=close;angle=0;zoom=1;positionCamera();play(name,time);renderer.render(scene,camera);return JSON.stringify({name,time,sample:sample(),image:canvas.toDataURL('image/png').split(',')[1]})}};
+    } catch(error) {window.rinPreview.error=String(error);status.textContent='Could not load Rin: '+error;console.error(error)}
+  </script>
+</body>
+</html>

@@ -1,0 +1,41 @@
+RIN STUDIO V3
+
+RUN THE AI
+Double-click Start Rin.cmd in the project root. It starts the existing AI and
+connects it to the native desktop model. Rin Workshop.cmd previews the same rig.
+The microphone is controlled by the normal AI launcher, not this Blender file.
+
+BLENDER FILES
+rin-authoring-v3.blend: editable full-resolution master with the original 8K atlas.
+rin-runtime-v3.blend: optimized desktop mesh, 4K color and 2K data maps.
+rin-runtime-v3.glb: selected runtime export, with 26 deform joints, six facial
+geometry shapes and four portable body clips. Source imports and v2 are preserved.
+
+RIG CONTROLS
+Select Rin_BodyRig. Custom properties Face_* drive jaw, cheek, brow and lid shapes.
+IK_Arm_L/R and IK_Leg_L/R default to zero, preserving the FK animation clips.
+Set a switch to 1 to use the corresponding CTRL target and POLE control in Pose Mode.
+The five secondary deform bones control restrained hair and jacket motion.
+
+DESKTOP MOTION
+The app adds all 29 desktop actions, smooth timing, contact IK, stance-foot locks,
+and spring motion for the hair and jacket. Spoken-audio timestamps drive the mouth;
+cancel and silence close it. Gaze and painted-eye closure use the live face material.
+Those material effects do not transfer to arbitrary viewers through GLB alone.
+
+LIMITS
+Fingers remain rigid. This is still a Meshy-derived surface, not a hand-retopologized
+character with separate eyeballs, oral cavity and production finger articulation.
+Extreme clothing poses can expose scan/weighting artifacts. Keep the master for
+future art work rather than repeatedly decimating the desktop mesh.
+
+REBUILD / CHECK
+scripts/prepare_rin_v3.py
+Blender --background --factory-startup --python scripts/build_rin_v3.py
+scripts/select_rin_v3.py
+scripts/check_rin_native.py
+scripts/check_rin_motion.py
+scripts/check_rin_desktop.py
+scripts/check_rin_brain.py (explicit live test; speaks a short greeting)
+
+Reports: docs/rin-v3-*.json

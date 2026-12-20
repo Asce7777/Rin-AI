@@ -1,0 +1,154 @@
+{
+  "character": "Rin Observatory Technician",
+  "mesh_version": 4,
+  "renderer": "native3d",
+  "animation_clips": 29,
+  "skins": 8,
+  "files": {
+    "design/character-spec.json": {
+      "bytes": 4106,
+      "sha256": "a64fd8410eacf0dd902684f37416d293d895d1f791b5574db6655e9aa1f19e4e"
+    },
+    "design/review-v4/body-back.png": {
+      "bytes": 221766,
+      "sha256": "c22b2207a2733b7fecbe414f15132b0838d1c894596e355267f37f5f6104344a"
+    },
+    "design/review-v4/body-front.png": {
+      "bytes": 256838,
+      "sha256": "878d74200dfe7332c7ac400250adc2ade0c7e55e7a7d42575a93b33cd9de02c0"
+    },
+    "design/review-v4/body-lie.png": {
+      "bytes": 215854,
+      "sha256": "5fb065031d0e8335be85f288c5693e7130a6ff148a43cfa8aa571979f2d83756"
+    },
+    "design/review-v4/body-sit.png": {
+      "bytes": 228270,
+      "sha256": "b7a47a45ba29dac010f31475cd6666e2681fc14dd483a9bba588ffdf00b1c2cc"
+    },
+    "design/review-v4/body-three-quarter.png": {
+      "bytes": 251806,
+      "sha256": "26e757b694cc0a7fb7d70822260385284c51292f3d1bf4777f144062a2fd6b1f"
+    },
+    "design/review-v4/body-wave.png": {
+      "bytes": 257365,
+      "sha256": "f2edbdfe8adeb184e23d8a96348b80a0780a13be5d75c9a07be557e81d10e5c8"
+    },
+    "design/review-v4/face-amused.png": {
+      "bytes": 742669,
+      "sha256": "c110514d036c05121c008865e8f5d133e18bd9398ac94aa4769a16d6f0d27450"
+    },
+    "design/review-v4/face-back.png": {
+      "bytes": 711752,
+      "sha256": "20b92655f1ee396106c6e229d9427df24b09ecded7d64b0335372b2915afc639"
+    },
+    "design/review-v4/face-concerned.png": {
+      "bytes": 743592,
+      "sha256": "b4f680343a62cdca49dd48375b0ba44586e3f7df7778e978bd1e4826684c3dc5"
+    },
+    "design/review-v4/face-front.png": {
+      "bytes": 747898,
+      "sha256": "94ca6097c5a73f2eae215a140ebcad075c48c2bfcbca9d30560c0789fa508164"
+    },
+    "design/review-v4/face-profile.png": {
+      "bytes": 588176,
+      "sha256": "b762fc8d8f0ddf427ec830e2667d92b6fbf4c9aa1dc47173423787afb07a7f50"
+    },
+    "design/review-v4/face-sleepy.png": {
+      "bytes": 732992,
+      "sha256": "8b59c1692603f8751b9f95d2f752ded8f995bd04b7d83d225bc401f8266925bb"
+    },
+    "design/review-v4/face-surprised.png": {
+      "bytes": 745380,
+      "sha256": "46c162ae65b34e59f6ccc8f0c84cb62ecff23fdcfa44895884959646269ce584"
+    },
+    "design/review-v4/face-three-quarter.png": {
+      "bytes": 733141,
+      "sha256": "ebbba8dba0b30505a7e8fafcbb2fbbb0de183ddcb8fdf26e0ed1cb1b76b3d2df"
+    },
+    "design/rin-before-after.png": {
+      "bytes": 738501,
+      "sha256": "6ad079bb38e7379e187ef6b57694ab8c9870d0c2d32fab15d3385ba2fb40efae"
+    },
+    "design/rin-body-preview.png": {
+      "bytes": 251806,
+      "sha256": "26e757b694cc0a7fb7d70822260385284c51292f3d1bf4777f144062a2fd6b1f"
+    },
+    "design/rin-face-preview.png": {
+      "bytes": 733141,
+      "sha256": "ebbba8dba0b30505a7e8fafcbb2fbbb0de183ddcb8fdf26e0ed1cb1b76b3d2df"
+    },
+    "design/rin-lying-preview.png": {
+      "bytes": 215854,
+      "sha256": "5fb065031d0e8335be85f288c5693e7130a6ff148a43cfa8aa571979f2d83756"
+    },
+    "design/rin-model-review.png": {
+      "bytes": 1025077,
+      "sha256": "31cea050919fef059b55266c662faea67009a3d9cd1cbf8d410b0a1e750e048f"
+    },
+    "design/rin-technician-reference.png": {
+      "bytes": 2444776,
+      "sha256": "fe3cf7db359d102b0874903704b3775acbf931dcf6212c8c24d036c56d285bb3"
+    },
+    "models/rin-technician.glb": {
+      "bytes": 27423052,
+      "sha256": "d1487d8771fa5fa07e481626219545f75d012904849f3aee9ff554fdb93bf9e3"
+    },
+    "web/body.js": {
+      "bytes": 36653,
+      "sha256": "d2e23d0b2c0390f947dab163b6010dd9185df48d9466116c36322b4a47a41b86"
+    },
+    "web/character.js": {
+      "bytes": 25480,
+      "sha256": "ffd2dfea7f7ddfb15d47e66634c5b0d3ac94a820fa474279c9ed3025dc2658b4"
+    },
+    "web/hair.js": {
+      "bytes": 11589,
+      "sha256": "9d220daec6ca842f332b2656e66a65d0a412e6f3e1d814bf406f102b3f4dbb15"
+    },
+    "web/head.js": {
+      "bytes": 14420,
+      "sha256": "8314bbff1c2d538939f8c6ae3efdcc6f023dde72c59d8f3a9ec4e477b00f9ad5"
+    },
+    "web/index.html": {
+      "bytes": 2927,
+      "sha256": "47378a715817bb3d3658eb9779a98d4d74d4ec05f76507085039f309a151a3cb"
+    },
+    "web/instrument.js": {
+      "bytes": 8126,
+      "sha256": "27cfc704797ecd6c2e384ffe6b841f9f856442758848c03b49e57de4405aed8b"
+    },
+    "web/mesh.js": {
+      "bytes": 4586,
+      "sha256": "cb8cfbbfa1996626170fea9e88f1e5fccefc73bd3c749f16050bb083ad063c9b"
+    },
+    "web/sculpt.js": {
+      "bytes": 3505,
+      "sha256": "e555fe7b59bf5795285ebe712d4a18101e4846ffe1753016fa1ffb2eddd6006e"
+    },
+    "web/viewer.js": {
+      "bytes": 10964,
+      "sha256": "5a6bd079e48e73120765f9b74138af30c712902f5b3da99a764e841b1778a021"
+    }
+  },
+  "verification": {
+    "pytest_passed": 136,
+    "pytest_scope": "Avatar, 3D, environment, physics, pickup, scene events and choreography contact tests",
+    "javascript_modules_syntax_checked": 8,
+    "renderer_captures": 14,
+    "renderer_javascript_errors": 0,
+    "renderer_failures": 0,
+    "gltf_validator_errors": 0,
+    "gltf_validator_warnings": 0,
+    "gltf_validator_infos": 0,
+    "palette_export_regression_passed": true,
+    "art_report": "../../../docs/avatar-v4-art-review.json",
+    "palette_report": "../../../docs/avatar-v4-palette-check.json",
+    "historical_v3_motion_report": "../../../docs/avatar-v3-live-check.json"
+  },
+  "limits": [
+    "Procedural interpretation; the sculpt, hair strand shapes, cloth fold placement and painted shading do not exactly reproduce the reference illustration.",
+    "No cloth simulation or exported VRM facial presets.",
+    "Physical supports are exposed application-window tops and screen floors, not detected wallpaper/video objects.",
+    "Authored walking routes across unequal monitor floors can still step vertically."
+  ]
+}

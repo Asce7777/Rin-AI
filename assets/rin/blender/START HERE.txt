@@ -1,0 +1,61 @@
+RIN - FULL-RESOLUTION BODY RIG, VERSION 1
+
+NEWER REVISION
+face-v2\rin-face-v2.blend / .glb add facial color cleanup and an upright head.
+Preview Rin.cmd now chooses that revision when it is present.
+The v1 files below remain available as the original body-rig checkpoint.
+
+QUICKEST PREVIEW
+Double-click "Preview Rin.cmd" in this folder.
+Your browser will open a local viewer. Keep its console window open while viewing.
+Choose Idle, Wave, Look around, or Walk test. Drag to rotate and scroll to zoom.
+The Face button changes camera framing; it does not enable facial animation.
+Close the console window, or press Ctrl+C there, to stop the preview server.
+
+EDIT IN BLENDER
+Open rin-body-rig-v1.blend in Blender 5.2.
+Press Space with the mouse over the 3D viewport to play the idle animation.
+Select Rin_BodyRig and enter Pose Mode to adjust the body bones.
+Enable In Front under the armature's Viewport Display to see bones through Rin.
+The Dope Sheet's Action Editor provides Idle, Wave, LookAround and WalkInPlace.
+The rig is FK: rotate bones to pose limbs. There are no IK hand/foot handles yet.
+Review lights and camera are included in the Blender project, not in the GLB.
+
+FILES
+rin-body-rig-v1.blend: editable working project with packed original textures.
+rin-body-rig-v1.glb: skinned, textured model with four body animation clips.
+review/: six Blender renders and four screenshots from actual GLB playback.
+
+WHAT WAS PRESERVED
+The original Meshy source file is untouched in assets/rin/imports.
+All 1,269,332 triangles were retained. No visible-mesh remeshing or decimation.
+Original UVs and original 8K color / 4K normal / 4K metallic-roughness images.
+Export checks verify identical embedded image bytes and matching position/UV data.
+Coordinates were uniformly scaled to 1.7 m tall and placed with feet at Z=0.
+Normal-map strength is 0.45 instead of 1.0 to soften the source surface shading.
+The original map can be restored by setting Strength to 1.0 in the material.
+
+BODY RIG
+21 deform bones and a Blender root control; at most four skin weights per vertex.
+A temporary simplified mesh was used only to calculate and transfer heat weights.
+It is not part of the saved/exported visible model.
+Weights were smoothed across coincident UV seams and constrained by body region.
+The jacket remains part of the connected source mesh, not a cloth simulation.
+
+REMAINING WORK
+This is a first body rig, not a finished VTuber avatar.
+Large arm/knee poses can still distort small jacket/accessory regions.
+Walking is an in-place preview cycle; production foot plants need refinement.
+Hands are rigid; individual finger articulation is not included.
+Eyes/mouth retain the source mesh and texture. No blink, gaze or lip-sync controls.
+Painted skin-colored artifacts on hair and the face's source artwork remain.
+Hair/clothing physics, runtime optimization and desktop-avatar integration remain.
+The full-resolution GLB is about 100 MB; it is a master/review asset.
+
+REBUILD / VERIFY (from the project folder)
+"C:\Program Files\Blender Foundation\Blender 5.2\blender.exe" --background --factory-startup --python scripts\rig_rin_blender.py
+.venv\Scripts\python.exe scripts\check_rin_glb.py
+.venv\Scripts\python.exe scripts\preview_rin_rig.py --capture
+
+Reports: docs/rin-blender-rig-review.json, rin-blender-export-check.json,
+rin-blender-playback-check.json and rin-blender-gltf-validation.json.

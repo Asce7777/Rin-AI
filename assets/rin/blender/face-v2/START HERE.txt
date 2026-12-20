@@ -1,0 +1,55 @@
+RIN V2 - FACIAL COLOR CLEANUP AND UPRIGHT NEUTRAL HEAD
+
+VIEW
+For the live integrated character, double-click Rin Workshop.cmd in the
+project root. It previews the same model and face controls as the desktop AI.
+Start Rin.cmd launches the existing AI with this native body enabled.
+
+For the portable four-clip source rig only:
+Double-click ..\Preview Rin.cmd. It now selects this completed revision by default.
+Choose Neutral to stop animation and inspect the actual rest pose.
+Choose Face for a close view. Drag to rotate; scroll to zoom.
+Idle, Wave, Look around and Walk test remain available.
+Close any previous preview server/browser tab before launching the revised one.
+
+EDIT / EXPORT
+rin-face-v2.blend is the revised editable Blender 5.2 project, with packed maps.
+rin-face-v2.glb is the revised skinned model containing all four body clips.
+The original Meshy import and the previous v1 Blender/GLB files are preserved.
+
+CHANGES
+Cleaned amber iris coloring, pupils/catchlights and noisy yellow lash artifacts.
+Repainted the closed smile and blended nearby skin/neck colors.
+Softened the mouth ridge and harsh facial highlights/shadows.
+Rotated the head rest geometry by 10 degrees, blended smoothly through the neck.
+The detected eye-line lean decreased from about 12.6 degrees to about 1.9 degrees.
+This is not an idle-animation offset. The head is upright with all clips stopped.
+The body below the neck has no positional changes.
+
+PRESERVED
+All 1,269,332 source triangles, 21 deform bones and the four body animations.
+Original 8K body/hair color and 4K normal/metallic-roughness image bytes.
+The face uses a separate 2048px baked color map and softer anime-style shading.
+Individual fingers and portable facial blend shapes are not added to the GLB.
+The desktop app adds live blinking, eye gaze, mouth animation and expressions
+through its facial material, plus all 29 existing desktop actions.
+These runtime controls do not export with the source GLB. Clothing deformation
+can still show limitations at extreme poses because the original mesh is fused.
+
+ARTWORK / REPRODUCTION
+The facial artwork used the built-in image_gen tool; no API key or CLI fallback.
+The exact prompt is saved in imagegen-prompt.txt; imagegen-provenance.json records inputs.
+The generated portrait is a projection source, not the final 3D deliverable.
+Blender blended and baked the retouch onto the existing mesh's facial surface.
+Review images are actual Blender or GLB playback renders in review/.
+
+Checks and provenance:
+docs/rin-face-v2-art-review.json
+docs/rin-face-v2-export-check.json
+docs/rin-face-v2-playback-check.json
+docs/rin-face-v2-gltf-validation.json
+docs/rin-native-integration-check.json
+docs/rin-native-desktop-check.json
+
+To explicitly preview the older version from the project folder:
+.venv\Scripts\python.exe scripts\preview_rin_rig.py --model assets\rin\blender\rin-body-rig-v1.glb

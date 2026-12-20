@@ -1,0 +1,27 @@
+RIN ARTICULATED V6
+
+rin-articulated-v6.blend   editable full-resolution Blender master (Rin and her companion)
+rin-articulated-v6.glb     the model the desktop app loads
+rin-companion.blend/.glb   her floating instrument, on its own
+textures/                  the generated roughness/metal map and the emission map
+review/                    renders from Blender and from the desktop renderer
+
+Everything from v5 is kept: 1,269,332 triangles, UVs, the 8K colour atlas, six
+facial shapes, all actions, arm twist joints and the Hand_Grip / Hand_Spread
+controls on Rin_BodyRig.
+
+New in v6
+  Materials   Rin_Body_v6, Rin_Jacket_v6 (cloth sheen), Rin_Hair_v6. Metal reads as
+              metal, hair and leggings catch light, the belt indicator glows, and
+              creases and overlaps carry baked soft shade (red channel of the map).
+  Joints      JacketHem.Back, JacketCollar.L, JacketCollar.R in the bone collection
+              "Secondary motion". Rotate one a few degrees to see the cloth move.
+  Companion   The "Companion" objects beside her: a ring around a large eye on one
+              vertical axle. Shell, frame and eye are separate so the app can turn
+              the ring about the axle and aim the eye.
+
+Open the .blend and press Play for Rin_Idle. The desktop app adds the rest live:
+30 actions, springy hair and jacket, smooth transitions and the companion's behaviour.
+
+How it was built, how to rebuild it and what was verified: docs/rin-v6-model.md
+To go back to v5: .venv\Scripts\python.exe scripts\select_rin_v5.py

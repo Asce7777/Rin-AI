@@ -1,0 +1,25 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' file: qrc: data:; script-src 'self' 'unsafe-inline' qrc:; style-src 'self' 'unsafe-inline'; img-src 'self' file: data: blob:; connect-src 'self' file: blob:">
+<title>Rin Observatory Workshop</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent;color:#ecebdf;font:14px 'Segoe UI',sans-serif}canvas{display:block;width:100%;height:100%}#studio{position:absolute;inset:0;display:none;grid-template-columns:300px 1fr;background:radial-gradient(ellipse at 65% 40%,#344454,#131c2e 65%)}aside{padding:30px 24px;background:#101b29df;overflow-y:auto;border-right:1px solid #c5aa6940}h1{font-size:32px;margin:0;color:#f1c878}h2{font-size:13px;text-transform:uppercase;letter-spacing:2px;color:#a2c9c9;margin-top:28px}p{line-height:1.6;color:#b9c7ce}button,select{font:inherit;color:#e8e7dd;background:#27384b;border:1px solid #58716b;border-radius:8px;padding:9px 12px;cursor:pointer}button:hover{background:#3e5764}select{width:100%}#poses,#expressions{display:flex;gap:6px;flex-wrap:wrap}#poses button,#expressions button{padding:6px 9px;font-size:12px}label{display:flex;justify-content:space-between;align-items:center;margin:9px 0;color:#bbcbd0}input[type=color]{border:0;width:42px;height:27px;background:transparent;cursor:pointer}#stage{position:relative;min-width:0}#stage canvas{position:absolute;inset:0}#caption{position:absolute;bottom:22px;left:28px;pointer-events:none;color:#d9c999;font-size:12px;letter-spacing:1px}#status{font-size:12px;color:#9db9b7;line-height:1.5;min-height:40px;margin-top:14px}.note{font-size:12px;color:#91a6b0}#export{width:100%;margin-top:24px;background:#52604a;border-color:#a4a972}
+/* The Control Center's model panel (index.html?stage=1): her, on an instrument-style backdrop. */
+#hud{display:none}
+body.stage{background:radial-gradient(ellipse at 50% 58%,#12303a 0%,#0a1722 46%,#060c14 100%)}
+body.stage #hud{display:block;position:absolute;inset:0;pointer-events:none;overflow:hidden;font:600 10px 'Bahnschrift','Segoe UI',sans-serif;letter-spacing:2px;color:#6fd9cf}
+body.stage canvas{position:absolute;inset:0;z-index:1}
+#hud .ring{position:absolute;left:50%;top:58%;border-radius:50%;transform:translate(-50%,-50%);border:1px solid #2f8f8c55}
+#hud .ring.a{width:78vmin;height:78vmin;border-style:dashed;border-color:#3fb9b033;animation:turn 90s linear infinite}
+#hud .ring.b{width:58vmin;height:58vmin;border-color:#e2a95a2e;border-width:1px 1px 1px 0;animation:turn 46s linear infinite reverse}
+#hud .ring.c{width:104vmin;height:104vmin;border-color:#3fb9b01c}
+#hud .floor{position:absolute;left:50%;bottom:4.5%;width:64%;height:9%;transform:translateX(-50%);border-radius:50%;border:1px solid #47c9bf55;background:radial-gradient(ellipse,#3fd7cb26,#3fd7cb00 68%)}
+#hud .scan{position:absolute;left:0;right:0;height:22%;background:linear-gradient(#5fe6dc00,#5fe6dc12,#5fe6dc00);animation:scan 7s ease-in-out infinite}
+#hud .grid{position:absolute;inset:0;background:linear-gradient(#5fe6dc0a 1px,transparent 1px) 0 0/100% 34px,linear-gradient(90deg,#5fe6dc08 1px,transparent 1px) 0 0/34px 100%;mask-image:radial-gradient(ellipse at 50% 60%,#000 30%,transparent 78%);-webkit-mask-image:radial-gradient(ellipse at 50% 60%,#000 30%,transparent 78%)}
+#hud span{position:absolute}#hud .tl{left:14px;top:12px}#hud .tr{right:14px;top:12px;color:#e2b46c}#hud .bl{left:14px;bottom:11px;color:#5aa9a6}#hud .br{right:14px;bottom:11px;color:#5aa9a6}
+@keyframes turn{to{transform:translate(-50%,-50%) rotate(360deg)}}@keyframes scan{0%,100%{top:-22%}50%{top:100%}}
+</style><script type="importmap">{"imports":{"three":"./vendor/build/three.module.js"}}</script>
+<script src="qrc:///qtwebchannel/qwebchannel.js"></script></head><body>
+<div id="hud"><div class="grid"></div><div class="ring c"></div><div class="ring a"></div><div class="ring b"></div><div class="floor"></div><div class="scan"></div><span class="tl" id="hud-model">LOADING</span><span class="bl" id="hud-fps">LIVE MODEL</span></div>
+<div id="studio"><aside><h1>Rin</h1><p>Observatory technician<br>Character & motion workshop</p><h2>Movement</h2><div id="poses"></div><h2>Expression</h2><div id="expressions"></div><h2>Costume palette</h2><div id="colors"></div><h2>View</h2><label>Framing <select id="framing"><option value="body">Full body</option><option value="face">Portrait</option><option value="hand">Hand detail</option></select></label><label>Rotate <input id="angle" type="range" min="-180" max="180" value="0"></label><button id="export">Export animated GLB</button><div id="status">Preparing the local renderer...</div><p class="note">Click to greet, drag to carry, then release to land on an exposed ledge or the screen floor. Hold Shift when releasing to settle lying down. Right-click Rin for gestures and resting poses.</p></aside><div id="stage"><div id="caption">RIN / OBSERVATORY SERIES 04</div></div></div>
+<script type="module" src="./viewer.js"></script></body></html>
